@@ -1,0 +1,378 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  Database,
+  Droplets,
+  Eye,
+  Gauge,
+  HeartPulse,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Play,
+  Stethoscope,
+  Timer,
+  Zap,
+} from 'lucide-react';
+import { Vessel3DViewer } from './components/Vessel3DViewer';
+import { BloodCharts } from './components/BloodCharts';
+import { detectInitialLang, TRANSLATIONS, type Lang } from './i18n';
+import type {
+  BloodSimMetrics,
+  BloodSimParams,
+  BloodSimResponse,
+  FieldId,
+  PaletteId,
+  RheologyId,
+  VesselGeometry,
+} from './types';
+
+const DEFAULT_PARAMS: BloodSimParams = {
+  geometry: 'stenosis',
+  diameter_mm: 6.5,
+  severity_pct: 55,
+  flow_ml_min: 400,
+  rheology: 'carreau_yasuda',
+  distal_bp_mmhg: 85,
+};
+
+function hemodynamicsEstimate(p: BloodSimParams) {
+  const rho = 1060;
+  const mu = 0.0035;
+  const D = p.diameter_mm * 1e-3;
+  const L = 8.0 * D;
+  const A0 = Math.PI * (0.5 * D) ** 2;
+  const Q = (p.flow_ml_min * 1e-6) / 60;
+  const U0 = Q / Math.max(A0, 1e-12);
+  const Re = (rho * U0 * D) / mu;
+
+  const dpVisc = (128 * mu * L * Q) / (Math.PI * Math.pow(D, 4));
+  let uPeak = 2.0 * U0;
+  let dpSten = 0;
+  let wssPeak = (32 * mu * Q) / (Math.PI * Math.pow(D, 3));
+
+  if (p.geometry !== 'aneurysm' && p.severity_pct > 0) {
+    const dMin = D * Math.max(1 - p.severity_pct / 100, 0.22);
+    const aMin = Math.PI * (0.5 * dMin) ** 2;
+    const uThroat = Q / aMin;
+    uPeak = Math.max(1.45 * uThroat, 2.0 * U0);
+    // Young-Tsai trans-stenotic pressure loss estimate
+    dpSten = 0.78 * 0.5 * rho * Math.pow(uThroat - U0, 2) + (64 * mu * (1.2 * D) * Q) / (Math.PI * Math.pow(dMin, 4));
+    wssPeak = (32 * mu * Q) / (Math.PI * Math.pow(dMin, 3)) * 1.35;
+  } else if (p.geometry === 'aneurysm') {
+    uPeak = 2.0 * U0;
+    dpSten = 0.15 * dpVisc;
+  }
+
+  const dpPa = dpVisc + dpSten;
+  const dpMmhg = dpPa / 133.322;
+  const ffr = p.distal_bp_mmhg / Math.max(p.distal_bp_mmhg + dpMmhg, 1);
+  return { Re, U0, uPeak, dpMmhg, wssPeak, ffr };
+}
+
+function makeCachedResp(m: BloodSimMetrics): BloodSimResponse {
+  return {
+    status: 'ok',
+    cached: true,
+    backend: 'cloudflare-kv-cache',
+    case_key: m.case_key,
+    metrics: m,
+    urls: {
+      wall: `/api/results/${m.case_key}/wall.vtp`,
+      slice_long: `/api/results/${m.case_key}/slice_long.vtp`,
+      slice_cross: `/api/results/${m.case_key}/slice_cross.vtp`,
+      streamlines: `/api/results/${m.case_key}/streamlines.vtp`,
+      metrics: `/api/results/${m.case_key}/metrics.json`,
+    },
+  };
+}
+
+export const App: React.FC = () => {
+  const [lang, setLang] = useState<Lang>(detectInitialLang);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [params, setParams] = useState<BloodSimParams>(DEFAULT_PARAMS);
+
+  const [field, setField] = useState<FieldId>('WSS_pa');
+  const [palette, setPalette] = useState<PaletteId>('arterial');
+  const [showWall, setShowWall] = useState(true);
+  const [wallOpacity, setWallOpacity] = useState(0.75);
+  const [cutaway, setCutaway] = useState(true);
+  const [showLong, setShowLong] = useState(true);
+  const [showCross, setShowCross] = useState(true);
+  const [showStreams, setShowStreams] = useState(true);
+  const [showEdges, setShowEdges] = useState(false);
+  const [playing, setPlaying] = useState(true);
+
+  const [result, setResult] = useState<BloodSimResponse | null>(null);
+  const [cachedList, setCachedList] = useState<BloodSimMetrics[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const t = TRANSLATIONS[lang];
+  const est = useMemo(() => hemodynamicsEstimate(params), [params]);
+
+  useEffect(() => {
+    document.title = t.pageTitle;
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    try { localStorage.setItem('sv_blood_lang', lang); } catch {}
+  }, [lang, t.pageTitle]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await fetch('/api/cases');
+        if (!res.ok) return;
+        const d = (await res.json()) as { cases?: BloodSimMetrics[] };
+        const list = d.cases ?? [];
+        setCachedList(list);
+        if (list.length > 0) {
+          setParams(list[0].params);
+          setResult(makeCachedResp(list[0]));
+        }
+      } catch {}
+    })();
+  }, []);
+
+  const handleSimulate = async (override?: BloodSimParams) => {
+    const target = override ?? params;
+    setLoading(true);
+    setError('');
+    try {
+      const res = await fetch('/api/simulate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(target),
+      });
+      const data = (await res.json()) as BloodSimResponse & { error?: string };
+      if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+      setResult(data);
+      setParams(data.metrics.params);
+      const cr = await fetch('/api/cases');
+      if (cr.ok) {
+        const cd = (await cr.json()) as { cases?: BloodSimMetrics[] };
+        setCachedList(cd.cases ?? []);
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const k = result?.metrics.kpis;
+  const tm = result?.metrics.timing_sec;
+
+  return (
+    <div className={`app-layout ${sidebarOpen ? '' : 'sidebar-collapsed'}`}>
+      <aside className="sidebar">
+        <div className="brand">
+          <div className="brand-top">
+            <div className="brand-badge">{t.badge}</div>
+            <div className="lang-switch">
+              <button type="button" className={lang === 'zh' ? 'active' : ''} onClick={() => setLang('zh')}>中文</button>
+              <button type="button" className={lang === 'en' ? 'active' : ''} onClick={() => setLang('en')}>EN</button>
+            </div>
+          </div>
+          <h1>{t.title}</h1>
+          <p>{t.subtitle}</p>
+        </div>
+
+        <section className="panel-section">
+          <div className="section-title"><Stethoscope size={14} /> {t.sectionInput}</div>
+
+          <div className="preset-row">
+            <span className="sub-label">{t.presetsTitle}</span>
+            <div className="preset-grid">
+              {[
+                { label: '🫀 颈动脉 55% 狭窄', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 6.5, severity_pct: 55, flow_ml_min: 400, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '💔 冠脉 LAD 65% 狭窄', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 3.5, severity_pct: 65, flow_ml_min: 120, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '🩸 腹主动脉梭形瘤', p: { geometry: 'aneurysm' as VesselGeometry, diameter_mm: 16.0, severity_pct: 65, flow_ml_min: 2200, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '🧬 90° 弯曲颈动脉弓', p: { geometry: 'curved' as VesselGeometry, diameter_mm: 6.5, severity_pct: 25, flow_ml_min: 380, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+              ].map((item) => (
+                <button key={item.label} type="button" className="chip-preset" onClick={() => setParams(item.p)}>
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="select-row">
+            <span>{t.geomLabel}</span>
+            <select
+              value={params.geometry}
+              onChange={(e) => {
+                const g = e.target.value as VesselGeometry;
+                setParams({ ...params, geometry: g, severity_pct: g === 'aneurysm' ? Math.max(params.severity_pct, 45) : Math.min(params.severity_pct, 75) });
+              }}
+            >
+              <option value="stenosis">{t.geomStenosis}</option>
+              <option value="aneurysm">{t.geomAneurysm}</option>
+              <option value="curved">{t.geomCurved}</option>
+            </select>
+          </label>
+
+          <label className="input-row">
+            <div className="input-head">
+              <span>{t.diameter}</span>
+              <input type="number" min={2.5} max={25} step={0.5} value={params.diameter_mm} onChange={(e) => setParams({ ...params, diameter_mm: Number(e.target.value) })} />
+            </div>
+            <input type="range" min={2.5} max={22} step={0.5} value={Math.min(params.diameter_mm, 22)} onChange={(e) => setParams({ ...params, diameter_mm: Number(e.target.value) })} />
+          </label>
+
+          <label className="input-row">
+            <div className="input-head">
+              <span>{params.geometry === 'aneurysm' ? t.severityAneurysm : t.severityStenosis}</span>
+              <input type="number" min={0} max={params.geometry === 'aneurysm' ? 90 : 75} step={5} value={params.severity_pct} onChange={(e) => setParams({ ...params, severity_pct: Number(e.target.value) })} />
+            </div>
+            <input type="range" min={0} max={params.geometry === 'aneurysm' ? 90 : 75} step={5} value={params.severity_pct} onChange={(e) => setParams({ ...params, severity_pct: Number(e.target.value) })} />
+          </label>
+
+          <label className="input-row">
+            <div className="input-head">
+              <span>{t.flowRate}</span>
+              <input type="number" min={20} max={6000} step={10} value={params.flow_ml_min} onChange={(e) => setParams({ ...params, flow_ml_min: Number(e.target.value) })} />
+            </div>
+            <input type="range" min={30} max={3000} step={10} value={Math.min(params.flow_ml_min, 3000)} onChange={(e) => setParams({ ...params, flow_ml_min: Number(e.target.value) })} />
+          </label>
+
+          <label className="select-row">
+            <span>{t.rheologyLabel}</span>
+            <select value={params.rheology} onChange={(e) => setParams({ ...params, rheology: e.target.value as RheologyId })}>
+              <option value="carreau_yasuda">{t.rheoCarreau}</option>
+              <option value="newtonian">{t.rheoNewtonian}</option>
+            </select>
+          </label>
+
+          <label className="input-row">
+            <div className="input-head">
+              <span>{t.distalBp}</span>
+              <input type="number" min={40} max={150} step={5} value={params.distal_bp_mmhg} onChange={(e) => setParams({ ...params, distal_bp_mmhg: Number(e.target.value) })} />
+            </div>
+            <input type="range" min={50} max={130} step={5} value={params.distal_bp_mmhg} onChange={(e) => setParams({ ...params, distal_bp_mmhg: Number(e.target.value) })} />
+          </label>
+
+          <div className="instant-box">
+            <div className="instant-head"><Zap size={13} /> {t.instantTitle}</div>
+            <div className="instant-grid">
+              <span>Re ≈ <b>{Math.round(est.Re).toLocaleString()}</b></span>
+              <span>Umax ≈ <b>{est.uPeak.toFixed(2)} m/s</b></span>
+              <span>ΔP ≈ <b>{est.dpMmhg.toFixed(1)} mmHg</b></span>
+              <span>FFR ≈ <b>{est.ffr.toFixed(2)}</b></span>
+            </div>
+          </div>
+
+          <button type="button" className="run-btn" disabled={loading} onClick={() => handleSimulate()}>
+            <Play size={15} /> {loading ? t.runningBtn : t.runBtn}
+          </button>
+        </section>
+
+        <section className="panel-section">
+          <div className="section-title"><Eye size={14} /> {t.sectionVisual}</div>
+          <label className="select-row">
+            <span>{t.fieldLabel}</span>
+            <select value={field} onChange={(e) => setField(e.target.value as FieldId)}>
+              <option value="WSS_pa">{t.fields.WSS_pa}</option>
+              <option value="U_mag">{t.fields.U_mag}</option>
+              <option value="p_mmhg">{t.fields.p_mmhg}</option>
+              <option value="mu_mpas">{t.fields.mu_mpas}</option>
+            </select>
+          </label>
+          <div className="palette-switch">
+            <button type="button" className={palette === 'arterial' ? 'active' : ''} onClick={() => setPalette('arterial')}>{t.palArterial}</button>
+            <button type="button" className={palette === 'rainbow' ? 'active' : ''} onClick={() => setPalette('rainbow')}>{t.palRainbow}</button>
+          </div>
+          <div className="toggle-list">
+            <label className="checkbox-row"><input type="checkbox" checked={showWall} onChange={(e) => setShowWall(e.target.checked)} /><span>{t.showWall}</span></label>
+            <label className="input-row">
+              <div className="input-head"><span>{t.wallOpacity}</span><strong>{Math.round(wallOpacity * 100)}%</strong></div>
+              <input type="range" min={0.15} max={1.0} step={0.05} value={wallOpacity} onChange={(e) => setWallOpacity(Number(e.target.value))} />
+            </label>
+            <label className="checkbox-row"><input type="checkbox" checked={showLong} onChange={(e) => setShowLong(e.target.checked)} /><span>{t.showLong}</span></label>
+            <label className="checkbox-row"><input type="checkbox" checked={showCross} onChange={(e) => setShowCross(e.target.checked)} /><span>{t.showCross}</span></label>
+            <label className="checkbox-row"><input type="checkbox" checked={showStreams} onChange={(e) => setShowStreams(e.target.checked)} /><span>{t.showStreams}</span></label>
+            <label className="checkbox-row"><input type="checkbox" checked={showEdges} onChange={(e) => setShowEdges(e.target.checked)} /><span>{t.showEdges}</span></label>
+          </div>
+        </section>
+
+        <div className="sidebar-footer"><HeartPulse size={13} /><span>Modal 8-Core SimVascular svMultiPhysics + Cloudflare KV</span></div>
+      </aside>
+
+      <main className="workspace">
+        <header className="kpi-bar">
+          <button type="button" className="collapse-btn" onClick={() => setSidebarOpen((v) => !v)} title={sidebarOpen ? t.hideSidebar : t.showSidebar}>
+            {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+          </button>
+          <div className="kpi-grid">
+            <div className="kpi-card">
+              <div className="kpi-label"><Gauge size={14} /> {t.kpiDp}</div>
+              <div className={`kpi-value ${k && k.ffr_index < 0.8 ? 'coral' : 'gold'}`}>
+                {k ? `ΔP=${k.pressure_drop_mmhg} mmHg · FFR=${k.ffr_index}` : '--'}
+              </div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label"><Activity size={14} /> {t.kpiVel}</div>
+              <div className="kpi-value coral">
+                {k ? `${k.peak_velocity_ms} m/s · Re=${k.reynolds.toLocaleString()}` : '--'}
+              </div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label"><HeartPulse size={14} /> {t.kpiWss}</div>
+              <div className="kpi-value cyan">
+                {k ? `${k.max_wss_pa} Pa (avg ${k.mean_wss_pa} Pa)` : '--'}
+              </div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label"><Droplets size={14} /> {t.kpiRheo}</div>
+              <div className="kpi-value sage">
+                {k ? `μ=${k.mean_viscosity_mpas} mPa·s · ${k.proximal_bp_mmhg}→${k.distal_bp_mmhg}mmHg` : '--'}
+              </div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">{result?.cached ? <Database size={14} /> : <Timer size={14} />} {t.kpiMesh}</div>
+              <div className={`kpi-value ${result?.cached ? 'sage' : 'gold'}`}>
+                {k && tm ? `${(k.n_elements / 1000).toFixed(1)}k Tets · ${tm.total}s` : '--'}
+              </div>
+            </div>
+          </div>
+        </header>
+
+        {error && <div className="error-banner"><AlertCircle size={15} /><span>{error}</span></div>}
+
+        <div className="viewer-wrapper">
+          <Vessel3DViewer
+            lang={lang} result={result} field={field} palette={palette}
+            showWall={showWall} wallOpacity={wallOpacity} cutaway={cutaway}
+            onToggleCutaway={() => setCutaway((v) => !v)}
+            showLong={showLong} showCross={showCross}
+            showStreams={showStreams} showEdges={showEdges} playing={playing}
+            onTogglePlay={() => setPlaying((v) => !v)} loading={loading}
+          />
+        </div>
+
+        {result?.metrics && (
+          <div className="charts-dock">
+            <BloodCharts lang={lang} metrics={result.metrics} />
+          </div>
+        )}
+
+        {cachedList.length > 0 && (
+          <footer className="presets-strip">
+            <span className="strip-label"><Database size={13} /> {t.cachedStrip}</span>
+            <div className="strip-items">
+              {cachedList.map((c) => (
+                <button
+                  key={c.case_key}
+                  type="button"
+                  className={`case-chip ${c.case_key === result?.case_key ? 'active' : ''}`}
+                  onClick={() => { setParams(c.params); setResult(makeCachedResp(c)); }}
+                >
+                  {c.params.geometry === 'aneurysm' ? 'Aneurysm' : c.params.geometry === 'curved' ? '90°Arch' : 'Stenosis'} · D{c.params.diameter_mm}mm ({c.params.severity_pct}%) · {c.params.flow_ml_min}mL/m · ΔP={c.kpis.pressure_drop_mmhg}mmHg · WSSmax={c.kpis.max_wss_pa}Pa
+                </button>
+              ))}
+            </div>
+          </footer>
+        )}
+      </main>
+    </div>
+  );
+};
