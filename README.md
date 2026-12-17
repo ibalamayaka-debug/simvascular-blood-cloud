@@ -1,26 +1,18 @@
-# 3D Human Blood Flow Hemodynamics Cloud Workbench (`simvascular-blood-cloud`)
+# SimVascular × CRIMSON 3D Human Blood Flow Cloud Benchmark (`simvascular-blood-cloud`)
 
-Interactive 3D cardiovascular blood flow simulation powered by **SimVascular (`svMultiPhysics` 1.0)** on 12-core serverless MPI (**Modal**) with edge caching and interactive WebGL visualization (**Cloudflare Workers + KV + `@kitware/vtk.js`**).
+Head-to-head 3D cardiovascular hemodynamics simulation running **BOTH** leading open-source finite-element vascular solvers — **SimVascular (`svMultiPhysics 1.0`)** and **CRIMSON (`CRIMSONFlowsolver`)** — on the **exact same 34,320-element 3D tetrahedral arterial mesh** on 12-core serverless MPI (**Modal**), with edge caching and synchronized dual-viewport 3D WebGL visualization (**Cloudflare Workers + KV + `@kitware/vtk.js`**).
 
-## Features
+- **Live Web App**: https://simvascular-blood-cloud.ibalamayaka.workers.dev
+- **Modal 12-Core Dual-Solver Endpoint**: `https://ibalamayaka-debug--simvascular-blood-3d-fastapi-app.us-east.modal.run`
 
-- **Genuine SimVascular Finite Element Solver (`svMultiPhysics`)**:
-  - Runs 12-core OpenMPI + PETSc stabilized finite-element Navier-Stokes (`simvascular/solver:latest`) on boundary-layer-clustered 3D tetrahedral vascular meshes (`34,320` 3D elements).
-  - Supports **Carreau-Yasuda non-Newtonian shear-thinning human blood rheology** ($\mu_\infty = 3.45\text{ mPa}\cdot\text{s}$, $\mu_0 = 56\text{ mPa}\cdot\text{s}$, $\lambda = 1.902\text{ s}$, $n = 0.22$, $a = 1.25$, $\rho = 1060\text{ kg/m}^3$) and **Newtonian blood** ($\mu = 3.5\text{ mPa}\cdot\text{s}$).
-  - Physiological parabolic inflow + downstream vascular **Neumann Resistance BC** calibrated to distal arterial blood pressure (`mmHg`).
-- **Three 3D Vascular Pathologies**:
-  1. **Arterial Plaque Stenosis (`stenosis`)** — e.g. Carotid / Coronary LAD plaque stenosis (`0%–75%`), resolving trans-stenotic pressure drop ($\Delta P$, `FFR = Pd/Pa`), peak jet velocity, throat Wall Shear Stress (`WSS`) spike, and post-stenotic low-WSS separation.
-  2. **Fusiform Arterial Aneurysm (`aneurysm`)** — e.g. Abdominal Aortic Aneurysm (`AAA`), resolving slow vortex recirculation, elevated blood viscosity, and low-WSS stagnation inside the aneurysm sac.
-  3. **90° Curved Arterial Arch (`curved`)** — resolving Dean secondary flow skewness and inner/outer curvature WSS asymmetry.
-- **Interactive Multi-Layer 3D VTK.js Web Viewer**:
-  - Color 3D arterial wall and lumen slices by **Wall Shear Stress (`WSS_pa`)**, **3D Blood Velocity (`U_mag`)**, **Arterial Pressure (`p_mmhg`)**, or **Apparent Blood Viscosity (`mu_mpas`)**.
-  - **3D Lumen Cutaway** toggle, wall opacity slider, longitudinal center cut, 5 axial cross-section rings, animated pulsing 3D blood streamlines, and quantitative axial/radial clinical plots.
+## Dual-Solver Cloud Architecture
 
-## Architecture & Deployment
-
-- **Modal Cloud Compute**: `modal deploy compute/modal_app.py`
-- **Cloudflare Workers + KV (`cf` CLI)**:
-  ```bash
-  npm run build
-  npm run deploy
-  ```
+1. **SimVascular (`svMultiPhysics 1.0`)**:
+   - Official `simvascular/solver:latest` 12-core OpenMPI + PETSc/`fsils` VMS finite-element Navier-Stokes solver.
+   - Supports full 5-parameter **Carreau-Yasuda non-Newtonian shear-thinning human blood** ($\mu_\infty=3.45\text{ mPa}\cdot\text{s}, \mu_0=56\text{ mPa}\cdot\text{s}, \lambda=1.902\text{ s}, n=0.22, a=1.25$) as well as **Newtonian blood** ($\mu=3.5\text{ mPa}\cdot\text{s}$).
+2. **CRIMSON (`CRIMSONFlowsolver` + `postsolver -wss`)**:
+   - Compiled from [`carthurs/CRIMSONFlowsolver`](https://github.com/carthurs/CRIMSONFlowsolver) (Fortran90/C++ OpenMPI + `memLS` stabilized P1-P1 SUPG/PSPG finite element solver + `libcrimson_solverio.so` PHASTA binary pipeline).
+   - Runs on the **identical 34,320-tet mesh**, identical parabolic inflow $Q(t)$, identical blood density ($\rho=1060\text{ kg/m}^3$), and identical downstream Resistance BC ($R_{\text{out}}$), reducing parallel boundary fluxes via `postsolver -wss`.
+3. **Interactive Dual-Viewport 3D Web Workbench**:
+   - **Split-Screen Synchronized 3D View (`⚖️ 双引擎同屏 3D`)**: Left viewport renders SimVascular, Right viewport renders CRIMSON under a **shared physical colorbar scale** (`WSS_pa`, `U_mag`, `p_mmhg`, `mu_mpas`) with synchronized 3D lumen cutaway, opacity, camera presets, and pulsing 3D blood streamlines.
+   - **Overlaid Clinical Curves & Benchmark Table**: Compares axial arterial pressure $P(x)$ [mmHg], circumferential Wall Shear Stress $\text{WSS}(x)$ [Pa], radial velocity profile $u(r)/U_{\max}$, trans-lesion $\Delta P$, `FFR`, $U_{\max}$, $\text{WSS}_{\max}$, and MPI wall-clock solve times with relative $\Delta\%$.

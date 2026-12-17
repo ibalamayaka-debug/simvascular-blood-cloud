@@ -12,11 +12,12 @@ import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransf
 import { ColorMode, ScalarMode } from '@kitware/vtk.js/Rendering/Core/Mapper/Constants';
 import { Box, Compass, Layers, Pause, Play, Scissors } from 'lucide-react';
 import { TRANSLATIONS, type Lang } from '../i18n';
-import type { BloodSimResponse, FieldId, PaletteId } from '../types';
+import type { BloodSimResponse, FieldId, PaletteId, SolverViewMode } from '../types';
 
 interface Props {
   lang: Lang;
   result: BloodSimResponse | null;
+  viewMode: SolverViewMode;
   field: FieldId;
   palette: PaletteId;
   showWall: boolean;
@@ -56,6 +57,21 @@ const SIDES = 5;
 
 interface StreamLine { pts: Float32Array; u: Float32Array; nrm: Float32Array; bnm: Float32Array; phase: number; waves: number; }
 interface AnimStream { lines: StreamLine[]; poly: ReturnType<typeof vtkPolyData.newInstance>; cols: Uint8Array; colArr: ReturnType<typeof vtkDataArray.newInstance>; }
+
+interface SceneBundle {
+  grw: ReturnType<typeof vtkGenericRenderWindow.newInstance>;
+  wallActor: ReturnType<typeof vtkActor.newInstance>; wallMapper: ReturnType<typeof vtkMapper.newInstance>;
+  longActor: ReturnType<typeof vtkActor.newInstance>; longMapper: ReturnType<typeof vtkMapper.newInstance>;
+  crossActor: ReturnType<typeof vtkActor.newInstance>; crossMapper: ReturnType<typeof vtkMapper.newInstance>;
+  streamActor: ReturnType<typeof vtkActor.newInstance>; streamMapper: ReturnType<typeof vtkMapper.newInstance>;
+  sliceLut: ReturnType<typeof vtkColorTransferFunction.newInstance>;
+  longPoly: ReturnType<typeof vtkPolyData.newInstance> | null;
+  wallFullPoly: ReturnType<typeof vtkPolyData.newInstance> | null;
+  wallCutPoly: ReturnType<typeof vtkPolyData.newInstance> | null;
+  animStream: AnimStream | null;
+  uBounds: [number, number];
+  loaded: boolean;
+}
 
 function sampleStops(stops: Array<[number, RGB]>, tRaw: number): RGB {
   const t = Math.min(Math.max(tRaw, 0), 1);
@@ -226,6 +242,68 @@ function updateStreamColors(st: AnimStream, tSec: number, uMin: number, uMax: nu
   st.colArr.modified();
 }
 
+function createScene(el: HTMLDivElement, bg: [number, number, number]): { scene: SceneBundle; dispose: () => void } {
+  let disposed = false;
+  const grw = vtkGenericRenderWindow.newInstance({ background: bg });
+  grw.setContainer(el);
+  grw.resize();
+  const ren = grw.getRenderer();
+  const sliceLut = vtkColorTransferFunction.newInstance();
+
+  const mkActor = (opacity: number, lighting: boolean, arrName?: string) => {
+    const m = vtkMapper.newInstance();
+    m.setLookupTable(sliceLut);
+    m.setColorMode(ColorMode.MAP_SCALARS);
+    m.setScalarMode(ScalarMode.USE_POINT_FIELD_DATA);
+    m.setScalarVisibility(true);
+    if (arrName) m.setColorByArrayName(arrName);
+    const a = vtkActor.newInstance();
+    a.setMapper(m);
+    a.setVisibility(false);
+    a.getProperty().setOpacity(opacity);
+    a.getProperty().setLighting(lighting);
+    a.getProperty().setAmbient(0.38);
+    a.getProperty().setDiffuse(0.68);
+    a.getProperty().setSpecular(0.36);
+    a.getProperty().setSpecularPower(24);
+    a.getProperty().setEdgeColor(0.22, 0.10, 0.16);
+    ren.addActor(a);
+    return [a, m] as const;
+  };
+  const [wallActor, wallMapper] = mkActor(0.82, true, 'WSS_pa');
+  const [longActor, longMapper] = mkActor(0.90, false);
+  const [crossActor, crossMapper] = mkActor(0.96, false);
+
+  const streamMapper = vtkMapper.newInstance();
+  streamMapper.setColorMode(ColorMode.DIRECT_SCALARS);
+  streamMapper.setScalarMode(ScalarMode.USE_POINT_DATA);
+  streamMapper.setScalarVisibility(true);
+  const streamActor = vtkActor.newInstance();
+  streamActor.setMapper(streamMapper);
+  streamActor.setVisibility(false);
+  streamActor.getProperty().setLighting(false);
+  ren.addActor(streamActor);
+
+  const ro = new ResizeObserver(() => {
+    if (!disposed && el.clientWidth > 4 && el.clientHeight > 4) grw.resize();
+  });
+  ro.observe(el);
+
+  const scene: SceneBundle = {
+    grw, wallActor, wallMapper, longActor, longMapper, crossActor, crossMapper,
+    streamActor, streamMapper, sliceLut, longPoly: null, wallFullPoly: null, wallCutPoly: null,
+    animStream: null, uBounds: [0.05, 1.5], loaded: false,
+  };
+  return {
+    scene,
+    dispose: () => {
+      disposed = true;
+      ro.disconnect();
+      try { grw.delete(); } catch {}
+    },
+  };
+}
+
 const vtpCache = new Map<string, ArrayBuffer>();
 async function getVtp(url: string) {
   const hit = vtpCache.get(url);
@@ -238,34 +316,22 @@ async function getVtp(url: string) {
 }
 
 export const Vessel3DViewer: React.FC<Props> = ({
-  lang, result, field, palette, showWall, wallOpacity, cutaway, onToggleCutaway, showLong, showCross, showStreams, showEdges, playing, onTogglePlay, loading,
+  lang, result, viewMode, field, palette, showWall, wallOpacity, cutaway, onToggleCutaway, showLong, showCross, showStreams, showEdges, playing, onTogglePlay, loading,
 }) => {
   const t = TRANSLATIONS[lang];
   const langRef = useRef(lang); langRef.current = lang;
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const svElRef = useRef<HTMLDivElement | null>(null);
+  const crElRef = useRef<HTMLDivElement | null>(null);
+  const svSceneRef = useRef<SceneBundle | null>(null);
+  const crSceneRef = useRef<SceneBundle | null>(null);
   const clockRef = useRef(0);
-  const stRef = useRef({ palette, showStreams, playing }); stRef.current = { palette, showStreams, playing };
+  const stRef = useRef({ palette, showStreams, playing, viewMode });
+  stRef.current = { palette, showStreams, playing, viewMode };
   const [meshStatus, setMeshStatus] = useState('');
   const [range, setRange] = useState<[number, number]>([0.1, 10.0]);
 
-  const sceneRef = useRef<{
-    grw: ReturnType<typeof vtkGenericRenderWindow.newInstance>;
-    wallActor: ReturnType<typeof vtkActor.newInstance>; wallMapper: ReturnType<typeof vtkMapper.newInstance>;
-    longActor: ReturnType<typeof vtkActor.newInstance>; longMapper: ReturnType<typeof vtkMapper.newInstance>;
-    crossActor: ReturnType<typeof vtkActor.newInstance>; crossMapper: ReturnType<typeof vtkMapper.newInstance>;
-    streamActor: ReturnType<typeof vtkActor.newInstance>; streamMapper: ReturnType<typeof vtkMapper.newInstance>;
-    sliceLut: ReturnType<typeof vtkColorTransferFunction.newInstance>;
-    longPoly: ReturnType<typeof vtkPolyData.newInstance> | null;
-    wallFullPoly: ReturnType<typeof vtkPolyData.newInstance> | null;
-    wallCutPoly: ReturnType<typeof vtkPolyData.newInstance> | null;
-    animStream: AnimStream | null;
-    uBounds: [number, number];
-    loaded: boolean;
-  } | null>(null);
-
-  const setCam = useCallback((mode: 'iso' | 'side' | 'inlet', res: BloodSimResponse | null) => {
-    const s = sceneRef.current;
-    if (!s || !res) return;
+  const setCamOne = useCallback((s: SceneBundle | null, mode: 'iso' | 'side' | 'inlet', res: BloodSimResponse | null) => {
+    if (!s || !s.loaded || !res) return;
     const ren = s.grw.getRenderer();
     const cam = ren.getActiveCamera();
     const L = res.metrics.kpis.length_m;
@@ -274,123 +340,160 @@ export const Vessel3DViewer: React.FC<Props> = ({
     if (isCurved) {
       const rb = 2.5 * D;
       cam.setFocalPoint(rb * 0.45, rb * 0.35, 0);
-      if (mode === 'side') cam.setPosition(rb * 0.45, rb * 0.35, L * 1.15);
+      if (mode === 'side') cam.setPosition(rb * 0.45, rb * 0.35, L * 1.18);
       else if (mode === 'inlet') cam.setPosition(-L * 0.35, rb * 1.0, L * 0.32);
-      else cam.setPosition(-L * 0.22, -L * 0.35, L * 0.72);
+      else cam.setPosition(-L * 0.22, -L * 0.35, L * 0.74);
     } else {
       cam.setFocalPoint(L * 0.48, 0, 0);
-      if (mode === 'side') cam.setPosition(L * 0.48, 0, L * 0.92);
+      if (mode === 'side') cam.setPosition(L * 0.48, 0, L * 0.96);
       else if (mode === 'inlet') cam.setPosition(-L * 0.16, -D * 2.1, D * 1.7);
-      else cam.setPosition(L * 0.26, -L * 0.56, L * 0.44);
+      else cam.setPosition(L * 0.26, -L * 0.58, L * 0.46);
     }
     cam.setViewUp(0, 1, 0);
     ren.resetCameraClippingRange();
     s.grw.getRenderWindow().render();
   }, []);
 
+  const setCam = useCallback((mode: 'iso' | 'side' | 'inlet', res: BloodSimResponse | null) => {
+    setCamOne(svSceneRef.current, mode, res);
+    setCamOne(crSceneRef.current, mode, res);
+  }, [setCamOne]);
+
   const syncVisuals = useCallback(() => {
-    const s = sceneRef.current;
-    if (!s || !s.loaded || !s.longPoly || !s.wallFullPoly) return;
-    const refPoly = field === 'WSS_pa' ? s.wallFullPoly : s.longPoly;
-    const [lo, hi] = activeRange(refPoly, field);
+    const sv = svSceneRef.current;
+    const cr = crSceneRef.current;
+    if (!sv || !sv.loaded || !sv.longPoly || !sv.wallFullPoly) return;
+
+    const svRef = field === 'WSS_pa' ? sv.wallFullPoly : sv.longPoly;
+    let [lo, hi] = activeRange(svRef, field);
+    if (cr && cr.loaded && cr.longPoly && cr.wallFullPoly) {
+      const crRef = field === 'WSS_pa' ? cr.wallFullPoly : cr.longPoly;
+      const [clo, chi] = activeRange(crRef, field);
+      lo = Math.min(lo, clo);
+      hi = Math.max(hi, chi);
+    }
     setRange([lo, hi]);
     const stops = palette === 'arterial' ? ARTERIAL_STOPS : RAINBOW_STOPS;
-    applyStops(s.sliceLut, stops, lo, hi);
-    for (const m of [s.longMapper, s.crossMapper]) {
-      m.setColorByArrayName(field);
-      m.setScalarRange(lo, hi);
+
+    for (const s of [sv, cr]) {
+      if (!s || !s.loaded) continue;
+      applyStops(s.sliceLut, stops, lo, hi);
+      for (const m of [s.longMapper, s.crossMapper]) {
+        m.setColorByArrayName(field);
+        m.setScalarRange(lo, hi);
+      }
+      const wp = cutaway ? s.wallCutPoly : s.wallFullPoly;
+      if (wp) {
+        const wField = wp.getPointData().getArrayByName(field) ? field : 'WSS_pa';
+        s.wallMapper.setInputData(wp);
+        s.wallMapper.setColorByArrayName(wField);
+        s.wallMapper.setScalarRange(lo, hi);
+      }
+      s.wallActor.getProperty().setOpacity(wallOpacity);
+      s.wallActor.setVisibility(showWall);
+      s.longActor.setVisibility(showLong);
+      s.crossActor.setVisibility(showCross);
+      s.wallActor.getProperty().setEdgeVisibility(showEdges);
+      s.longActor.getProperty().setEdgeVisibility(showEdges);
+      if (s.animStream) updateStreamColors(s.animStream, clockRef.current, s.uBounds[0], s.uBounds[1], palette);
+      s.streamActor.setVisibility(showStreams);
+      s.grw.getRenderWindow().render();
     }
-    const wp = cutaway ? s.wallCutPoly : s.wallFullPoly;
-    if (wp) {
-      const hasField = Boolean(wp.getPointData().getArrayByName(field));
-      const wField = hasField ? field : 'WSS_pa';
-      s.wallMapper.setInputData(wp);
-      s.wallMapper.setColorByArrayName(wField);
-      s.wallMapper.setScalarRange(lo, hi);
-    }
-    s.wallActor.getProperty().setOpacity(wallOpacity);
-    s.wallActor.setVisibility(showWall);
-    s.longActor.setVisibility(showLong);
-    s.crossActor.setVisibility(showCross);
-    s.wallActor.getProperty().setEdgeVisibility(showEdges);
-    s.longActor.getProperty().setEdgeVisibility(showEdges);
-    if (s.animStream) updateStreamColors(s.animStream, clockRef.current, s.uBounds[0], s.uBounds[1], palette);
-    s.streamActor.setVisibility(showStreams);
-    s.grw.getRenderWindow().render();
   }, [field, palette, showWall, wallOpacity, cutaway, showLong, showCross, showStreams, showEdges]);
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    if (!svElRef.current || !crElRef.current) return;
     let disposed = false;
-    const grw = vtkGenericRenderWindow.newInstance({ background: [0.062, 0.044, 0.072] });
-    grw.setContainer(el); grw.resize();
-    const ren = grw.getRenderer();
-    const sliceLut = vtkColorTransferFunction.newInstance();
-
-    const mkActor = (lut: ReturnType<typeof vtkColorTransferFunction.newInstance>, opacity: number, lighting: boolean, arrName?: string) => {
-      const m = vtkMapper.newInstance();
-      m.setLookupTable(lut); m.setColorMode(ColorMode.MAP_SCALARS);
-      m.setScalarMode(ScalarMode.USE_POINT_FIELD_DATA); m.setScalarVisibility(true);
-      if (arrName) m.setColorByArrayName(arrName);
-      const a = vtkActor.newInstance(); a.setMapper(m); a.setVisibility(false);
-      a.getProperty().setOpacity(opacity); a.getProperty().setLighting(lighting);
-      a.getProperty().setAmbient(0.38); a.getProperty().setDiffuse(0.68); a.getProperty().setSpecular(0.36); a.getProperty().setSpecularPower(24);
-      a.getProperty().setEdgeColor(0.22, 0.10, 0.16);
-      ren.addActor(a);
-      return [a, m] as const;
-    };
-    const [wallActor, wallMapper] = mkActor(sliceLut, 0.88, true, 'WSS_pa');
-    const [longActor, longMapper] = mkActor(sliceLut, 0.90, false);
-    const [crossActor, crossMapper] = mkActor(sliceLut, 0.96, false);
-
-    const streamMapper = vtkMapper.newInstance();
-    streamMapper.setColorMode(ColorMode.DIRECT_SCALARS); streamMapper.setScalarMode(ScalarMode.USE_POINT_DATA); streamMapper.setScalarVisibility(true);
-    const streamActor = vtkActor.newInstance(); streamActor.setMapper(streamMapper); streamActor.setVisibility(false); streamActor.getProperty().setLighting(false);
-    ren.addActor(streamActor);
-
-    sceneRef.current = { grw, wallActor, wallMapper, longActor, longMapper, crossActor, crossMapper, streamActor, streamMapper, sliceLut, longPoly: null, wallFullPoly: null, wallCutPoly: null, animStream: null, uBounds: [0.05, 1.5], loaded: false };
-    const ro = new ResizeObserver(() => { if (!disposed) grw.resize(); });
-    ro.observe(el);
+    const svObj = createScene(svElRef.current, [0.062, 0.044, 0.072]);
+    const crObj = createScene(crElRef.current, [0.052, 0.048, 0.086]);
+    svSceneRef.current = svObj.scene;
+    crSceneRef.current = crObj.scene;
 
     let rafId = 0, lastTs = performance.now();
     const tick = (ts: number) => {
       if (disposed) return;
       const dt = Math.min((ts - lastTs) / 1000, 0.05); lastTs = ts;
-      const s = sceneRef.current, st = stRef.current;
-      if (s && s.loaded && st.playing && st.showStreams && s.animStream) {
+      const st = stRef.current;
+      if (st.playing && st.showStreams) {
         clockRef.current += dt;
-        updateStreamColors(s.animStream, clockRef.current, s.uBounds[0], s.uBounds[1], st.palette);
-        s.grw.getRenderWindow().render();
+        const sv = svSceneRef.current;
+        const cr = crSceneRef.current;
+        if (sv && sv.loaded && sv.animStream && st.viewMode !== 'crimson') {
+          updateStreamColors(sv.animStream, clockRef.current, sv.uBounds[0], sv.uBounds[1], st.palette);
+          sv.grw.getRenderWindow().render();
+        }
+        if (cr && cr.loaded && cr.animStream && st.viewMode !== 'simvascular') {
+          updateStreamColors(cr.animStream, clockRef.current, cr.uBounds[0], cr.uBounds[1], st.palette);
+          cr.grw.getRenderWindow().render();
+        }
       }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
-    return () => { disposed = true; cancelAnimationFrame(rafId); ro.disconnect(); try { grw.delete(); } catch {} sceneRef.current = null; };
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(rafId);
+      svObj.dispose();
+      crObj.dispose();
+      svSceneRef.current = null;
+      crSceneRef.current = null;
+    };
   }, []);
 
   useEffect(() => {
-    if (!result || !sceneRef.current) return;
+    const sv = svSceneRef.current;
+    const cr = crSceneRef.current;
+    setTimeout(() => {
+      try { if (sv) { sv.grw.resize(); sv.grw.getRenderWindow().render(); } } catch {}
+      try { if (cr) { cr.grw.resize(); cr.grw.getRenderWindow().render(); } } catch {}
+    }, 30);
+  }, [viewMode]);
+
+  useEffect(() => {
+    if (!result || !svSceneRef.current) return;
     let cancelled = false;
     (async () => {
       setMeshStatus(TRANSLATIONS[langRef.current].loadingVtp);
       try {
-        const [wb, lb, cb, sb] = await Promise.all([
-          getVtp(result.urls.wall), getVtp(result.urls.slice_long), getVtp(result.urls.slice_cross), getVtp(result.urls.streamlines),
-        ]);
-        if (cancelled || !sceneRef.current) return;
-        const s = sceneRef.current;
-        const wallFullPoly = parseVtp(wb), longPoly = parseVtp(lb), crossPoly = parseVtp(cb);
-        s.wallFullPoly = wallFullPoly;
-        s.wallCutPoly = makeCutawayWall(wallFullPoly);
-        s.longPoly = longPoly;
-        s.longMapper.setInputData(longPoly); s.crossMapper.setInputData(crossPoly);
+        const loadInto = async (s: SceneBundle, urls: { wall: string; slice_long: string; slice_cross: string; streamlines: string }) => {
+          const [wb, lb, cb, sb] = await Promise.all([
+            getVtp(urls.wall), getVtp(urls.slice_long), getVtp(urls.slice_cross), getVtp(urls.streamlines),
+          ]);
+          if (cancelled) return;
+          const wallFullPoly = parseVtp(wb), longPoly = parseVtp(lb), crossPoly = parseVtp(cb);
+          s.wallFullPoly = wallFullPoly;
+          s.wallCutPoly = makeCutawayWall(wallFullPoly);
+          s.longPoly = longPoly;
+          s.longMapper.setInputData(longPoly);
+          s.crossMapper.setInputData(crossPoly);
+          const [uLo, uHi] = activeRange(longPoly, 'U_mag');
+          s.uBounds = [uLo, uHi];
+          const anim = buildAnimStreams(parseVtp(sb), result.metrics.kpis.diameter_m * 0.025);
+          s.animStream = anim;
+          s.streamMapper.setInputData(anim.poly);
+          s.loaded = true;
+        };
 
-        const [uLo, uHi] = activeRange(longPoly, 'U_mag');
-        s.uBounds = [uLo, uHi];
-        const anim = buildAnimStreams(parseVtp(sb), result.metrics.kpis.diameter_m * 0.025);
-        s.animStream = anim; s.streamMapper.setInputData(anim.poly);
-        s.loaded = true;
+        const tasks: Promise<void>[] = [
+          loadInto(svSceneRef.current!, {
+            wall: result.urls.wall,
+            slice_long: result.urls.slice_long,
+            slice_cross: result.urls.slice_cross,
+            streamlines: result.urls.streamlines,
+          }),
+        ];
+        if (crSceneRef.current && result.urls.crimson_wall && result.urls.crimson_slice_long && result.urls.crimson_slice_cross && result.urls.crimson_streamlines) {
+          tasks.push(
+            loadInto(crSceneRef.current, {
+              wall: result.urls.crimson_wall,
+              slice_long: result.urls.crimson_slice_long,
+              slice_cross: result.urls.crimson_slice_cross,
+              streamlines: result.urls.crimson_streamlines,
+            })
+          );
+        }
+        await Promise.all(tasks);
+        if (cancelled) return;
         syncVisuals();
         setCam('iso', result);
         setMeshStatus('');
@@ -401,23 +504,50 @@ export const Vessel3DViewer: React.FC<Props> = ({
     return () => { cancelled = true; };
   }, [result, setCam, syncVisuals]);
 
-  useEffect(() => { if (result && sceneRef.current?.loaded) syncVisuals(); }, [result, field, palette, showWall, wallOpacity, cutaway, showLong, showCross, showStreams, showEdges, syncVisuals]);
+  useEffect(() => {
+    if (result && svSceneRef.current?.loaded) syncVisuals();
+  }, [result, field, palette, showWall, wallOpacity, cutaway, showLong, showCross, showStreams, showEdges, syncVisuals]);
 
   const dec = Math.abs(range[1] - range[0]) < 1.2 ? 2 : 1;
+  const svK = result?.metrics.kpis;
+  const crK = result?.metrics.crimson_kpis;
+  const gridClass = viewMode === 'simvascular' ? 'single-sv' : viewMode === 'crimson' ? 'single-cr' : '';
+
   return (
     <div className="viewer-shell">
-      <div ref={containerRef} className="vtk-canvas" />
+      <div className={`dual-vtk-grid ${gridClass}`}>
+        <div className={`vtk-pane ${viewMode === 'crimson' ? 'pane-hidden' : ''}`}>
+          <div ref={svElRef} className="vtk-canvas" />
+          {svK && (
+            <div className="solver-pane-badge sv-badge">
+              <span>🔵 SimVascular (svMultiPhysics)</span>
+              <span>· WSSmax {svK.max_wss_pa}Pa · ΔP {svK.pressure_drop_mmhg}mmHg</span>
+            </div>
+          )}
+        </div>
+        <div className={`vtk-pane ${viewMode === 'simvascular' ? 'pane-hidden' : ''}`}>
+          <div ref={crElRef} className="vtk-canvas" />
+          {crK && (
+            <div className="solver-pane-badge cr-badge">
+              <span>🟣 CRIMSON (CRIMSONFlowsolver)</span>
+              <span>· WSSmax {crK.max_wss_pa}Pa · ΔP {crK.pressure_drop_mmhg}mmHg</span>
+            </div>
+          )}
+        </div>
+      </div>
+
       <div className="viewer-toolbar">
         <button type="button" className={playing ? 'active' : ''} onClick={onTogglePlay}>
-          {playing ? <Pause size={14} /> : <Play size={14} />} {playing ? t.pause : t.play}
+          {playing ? <Pause size={13} /> : <Play size={13} />} {playing ? t.pause : t.play}
         </button>
         <button type="button" className={cutaway ? 'active' : ''} onClick={onToggleCutaway}>
-          <Scissors size={14} /> {cutaway ? t.fullPipeBtn : t.cutawayBtn}
+          <Scissors size={13} /> {cutaway ? t.fullPipeBtn : t.cutawayBtn}
         </button>
-        <button type="button" onClick={() => setCam('iso', result)}><Box size={14} /> {t.camIso}</button>
-        <button type="button" onClick={() => setCam('side', result)}><Layers size={14} /> {t.camSide}</button>
-        <button type="button" onClick={() => setCam('inlet', result)}><Compass size={14} /> {t.camInlet}</button>
+        <button type="button" onClick={() => setCam('iso', result)}><Box size={13} /> {t.camIso}</button>
+        <button type="button" onClick={() => setCam('side', result)}><Layers size={13} /> {t.camSide}</button>
+        <button type="button" onClick={() => setCam('inlet', result)}><Compass size={13} /> {t.camInlet}</button>
       </div>
+
       {result && (
         <div className="colorbars-stack">
           <div className="colorbar-card">
@@ -430,6 +560,7 @@ export const Vessel3DViewer: React.FC<Props> = ({
         </div>
       )}
       <div className="viewer-hint">{t.hint}</div>
+
       {(loading || meshStatus || !result) && (
         <div className="viewer-overlay">
           {loading ? (

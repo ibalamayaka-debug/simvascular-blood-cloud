@@ -17,7 +17,17 @@ interface BloodSimParams {
   distal_bp_mmhg: number;
 }
 
-const VALID_FILES = new Set(['wall.vtp', 'slice_long.vtp', 'slice_cross.vtp', 'streamlines.vtp', 'metrics.json']);
+const VALID_FILES = new Set([
+  'wall.vtp',
+  'slice_long.vtp',
+  'slice_cross.vtp',
+  'streamlines.vtp',
+  'crimson_wall.vtp',
+  'crimson_slice_long.vtp',
+  'crimson_slice_cross.vtp',
+  'crimson_streamlines.vtp',
+  'metrics.json',
+]);
 
 function corsHeaders(env: Env): Record<string, string> {
   return {
@@ -38,10 +48,10 @@ function normalize(raw: Partial<BloodSimParams>): BloodSimParams {
   const gRaw = String(raw.geometry ?? 'stenosis').toLowerCase().trim();
   const geometry: BloodSimParams['geometry'] =
     gRaw === 'aneurysm' ? 'aneurysm' : gRaw === 'curved' ? 'curved' : 'stenosis';
-  const diameter_mm = Number(Math.min(Math.max(Number(raw.diameter_mm ?? 6.0), 2.5), 25.0).toFixed(1));
+  const diameter_mm = Number(Math.min(Math.max(Number(raw.diameter_mm ?? 6.5), 2.5), 25.0).toFixed(1));
   const maxSev = geometry === 'aneurysm' ? 90 : 75;
   const severity_pct = Number(Math.min(Math.max(Number(raw.severity_pct ?? 55), 0), maxSev).toFixed(0));
-  const flow_ml_min = Number(Math.min(Math.max(Number(raw.flow_ml_min ?? 380), 20), 6000).toFixed(0));
+  const flow_ml_min = Number(Math.min(Math.max(Number(raw.flow_ml_min ?? 400), 20), 6000).toFixed(0));
   const rRaw = String(raw.rheology ?? 'carreau_yasuda').toLowerCase().trim();
   const rheology: BloodSimParams['rheology'] = rRaw === 'newtonian' ? 'newtonian' : 'carreau_yasuda';
   const distal_bp_mmhg = Number(Math.min(Math.max(Number(raw.distal_bp_mmhg ?? 85), 40), 150).toFixed(0));
@@ -50,7 +60,7 @@ function normalize(raw: Partial<BloodSimParams>): BloodSimParams {
 
 async function caseKeyOf(p: BloodSimParams): Promise<string> {
   const canonical =
-    `svblood1|g=${p.geometry}|d=${p.diameter_mm.toFixed(1)}|s=${p.severity_pct.toFixed(0)}|` +
+    `svcr2|g=${p.geometry}|d=${p.diameter_mm.toFixed(1)}|s=${p.severity_pct.toFixed(0)}|` +
     `q=${p.flow_ml_min.toFixed(0)}|rh=${p.rheology}|bp=${p.distal_bp_mmhg.toFixed(0)}`;
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
   return Array.from(new Uint8Array(digest))
@@ -65,6 +75,10 @@ function buildUrls(caseKey: string) {
     slice_long: `/api/results/${caseKey}/slice_long.vtp`,
     slice_cross: `/api/results/${caseKey}/slice_cross.vtp`,
     streamlines: `/api/results/${caseKey}/streamlines.vtp`,
+    crimson_wall: `/api/results/${caseKey}/crimson_wall.vtp`,
+    crimson_slice_long: `/api/results/${caseKey}/crimson_slice_long.vtp`,
+    crimson_slice_cross: `/api/results/${caseKey}/crimson_slice_cross.vtp`,
+    crimson_streamlines: `/api/results/${caseKey}/crimson_streamlines.vtp`,
     metrics: `/api/results/${caseKey}/metrics.json`,
   };
 }
@@ -88,7 +102,7 @@ export default {
         {
           status: 'ok',
           service: 'simvascular-blood-cloud',
-          solver: 'SimVascular svMultiPhysics (8-Core MPI FEM)',
+          solvers: ['SimVascular svMultiPhysics 1.0', 'CRIMSON Flowsolver'],
           compute_configured: Boolean(env.COMPUTE_BASE_URL),
         },
         200,
@@ -147,7 +161,7 @@ export default {
 
       const ip = request.headers.get('CF-Connecting-IP') || 'anon';
       const hourBucket = Math.floor(Date.now() / 3600000);
-      const rlKey = `rl:svblood:${ip}:${hourBucket}`;
+      const rlKey = `rl:svcr:${ip}:${hourBucket}`;
       const limit = Math.max(1, parseInt(env.MAX_RUNS_PER_IP_PER_HOUR || '30', 10));
       const used = parseInt((await env.RATE_LIMIT_KV.get(rlKey)) || '0', 10);
       if (used >= limit) return jsonResp({ error: `Hourly cloud quota reached (${limit}/hr).` }, 429, env);
@@ -163,7 +177,7 @@ export default {
       });
       if (!modalRes.ok) {
         const errText = await modalRes.text();
-        return jsonResp({ error: `Cloud SimVascular failed (${modalRes.status}): ${errText.slice(0, 600)}` }, 502, env);
+        return jsonResp({ error: `Cloud Dual-Solver failed (${modalRes.status}): ${errText.slice(0, 600)}` }, 502, env);
       }
 
       const payload = (await modalRes.json()) as {
@@ -182,8 +196,12 @@ export default {
       await Promise.all(writes);
 
       const idxRaw = await env.SV_BLOOD_KV.get('index:cases');
-      const idxList: Array<{ case_key: string }> = idxRaw ? JSON.parse(idxRaw) : [];
-      const updated = [payload.metrics as { case_key: string }, ...idxList.filter((x) => x.case_key !== caseKey)].slice(0, 24);
+      const idxList: Array<{ case_key: string; crimson_kpis?: unknown }> = idxRaw ? JSON.parse(idxRaw) : [];
+      // Keep dual-solver entries clean at the top
+      const updated = [
+        payload.metrics as { case_key: string; crimson_kpis?: unknown },
+        ...idxList.filter((x) => x.case_key !== caseKey && Boolean(x.crimson_kpis)),
+      ].slice(0, 24);
       await env.SV_BLOOD_KV.put('index:cases', JSON.stringify(updated));
       await env.RATE_LIMIT_KV.put(rlKey, String(used + 1), { expirationTtl: 3900 });
 
@@ -191,7 +209,7 @@ export default {
         {
           status: 'ok',
           cached: false,
-          backend: 'modal-simvascular-8core-fem',
+          backend: 'modal-simvascular-and-crimson-12core',
           case_key: caseKey,
           metrics: payload.metrics,
           urls: buildUrls(caseKey),

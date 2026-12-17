@@ -3,9 +3,9 @@ import {
   Activity,
   AlertCircle,
   Database,
-  Droplets,
   Eye,
   Gauge,
+  GitCompare,
   HeartPulse,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,6 +24,7 @@ import type {
   FieldId,
   PaletteId,
   RheologyId,
+  SolverViewMode,
   VesselGeometry,
 } from './types';
 
@@ -49,16 +50,13 @@ function hemodynamicsEstimate(p: BloodSimParams) {
   const dpVisc = (128 * mu * L * Q) / (Math.PI * Math.pow(D, 4));
   let uPeak = 2.0 * U0;
   let dpSten = 0;
-  let wssPeak = (32 * mu * Q) / (Math.PI * Math.pow(D, 3));
 
   if (p.geometry !== 'aneurysm' && p.severity_pct > 0) {
     const dMin = D * Math.max(1 - p.severity_pct / 100, 0.22);
     const aMin = Math.PI * (0.5 * dMin) ** 2;
     const uThroat = Q / aMin;
     uPeak = Math.max(1.45 * uThroat, 2.0 * U0);
-    // Young-Tsai trans-stenotic pressure loss estimate
     dpSten = 0.78 * 0.5 * rho * Math.pow(uThroat - U0, 2) + (64 * mu * (1.2 * D) * Q) / (Math.PI * Math.pow(dMin, 4));
-    wssPeak = (32 * mu * Q) / (Math.PI * Math.pow(dMin, 3)) * 1.35;
   } else if (p.geometry === 'aneurysm') {
     uPeak = 2.0 * U0;
     dpSten = 0.15 * dpVisc;
@@ -67,7 +65,7 @@ function hemodynamicsEstimate(p: BloodSimParams) {
   const dpPa = dpVisc + dpSten;
   const dpMmhg = dpPa / 133.322;
   const ffr = p.distal_bp_mmhg / Math.max(p.distal_bp_mmhg + dpMmhg, 1);
-  return { Re, U0, uPeak, dpMmhg, wssPeak, ffr };
+  return { Re, uPeak, dpMmhg, ffr };
 }
 
 function makeCachedResp(m: BloodSimMetrics): BloodSimResponse {
@@ -82,6 +80,10 @@ function makeCachedResp(m: BloodSimMetrics): BloodSimResponse {
       slice_long: `/api/results/${m.case_key}/slice_long.vtp`,
       slice_cross: `/api/results/${m.case_key}/slice_cross.vtp`,
       streamlines: `/api/results/${m.case_key}/streamlines.vtp`,
+      crimson_wall: m.crimson_kpis ? `/api/results/${m.case_key}/crimson_wall.vtp` : undefined,
+      crimson_slice_long: m.crimson_kpis ? `/api/results/${m.case_key}/crimson_slice_long.vtp` : undefined,
+      crimson_slice_cross: m.crimson_kpis ? `/api/results/${m.case_key}/crimson_slice_cross.vtp` : undefined,
+      crimson_streamlines: m.crimson_kpis ? `/api/results/${m.case_key}/crimson_streamlines.vtp` : undefined,
       metrics: `/api/results/${m.case_key}/metrics.json`,
     },
   };
@@ -92,6 +94,7 @@ export const App: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [params, setParams] = useState<BloodSimParams>(DEFAULT_PARAMS);
 
+  const [viewMode, setViewMode] = useState<SolverViewMode>('split');
   const [field, setField] = useState<FieldId>('WSS_pa');
   const [palette, setPalette] = useState<PaletteId>('arterial');
   const [showWall, setShowWall] = useState(true);
@@ -159,7 +162,9 @@ export const App: React.FC = () => {
     }
   };
 
-  const k = result?.metrics.kpis;
+  const sv = result?.metrics.kpis;
+  const cr = result?.metrics.crimson_kpis;
+  const cmp = result?.metrics.comparison;
   const tm = result?.metrics.timing_sec;
 
   return (
@@ -184,10 +189,11 @@ export const App: React.FC = () => {
             <span className="sub-label">{t.presetsTitle}</span>
             <div className="preset-grid">
               {[
-                { label: '🫀 颈动脉 55% 狭窄', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 6.5, severity_pct: 55, flow_ml_min: 400, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
-                { label: '💔 冠脉 LAD 65% 狭窄', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 3.5, severity_pct: 65, flow_ml_min: 120, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
-                { label: '🩸 腹主动脉梭形瘤', p: { geometry: 'aneurysm' as VesselGeometry, diameter_mm: 16.0, severity_pct: 65, flow_ml_min: 2200, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
-                { label: '🧬 90° 弯曲颈动脉弓', p: { geometry: 'curved' as VesselGeometry, diameter_mm: 6.5, severity_pct: 25, flow_ml_min: 380, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '🫀 颈动脉 55% 狭窄 (非牛顿)', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 6.5, severity_pct: 55, flow_ml_min: 400, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '⚖️ 颈动脉 55% 狭窄 (同牛顿)', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 6.5, severity_pct: 55, flow_ml_min: 400, rheology: 'newtonian' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '💔 冠脉 LAD 65% 重度狭窄', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 3.5, severity_pct: 65, flow_ml_min: 120, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '🩸 腹主动脉梭形动脉瘤', p: { geometry: 'aneurysm' as VesselGeometry, diameter_mm: 16.0, severity_pct: 65, flow_ml_min: 2200, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '🧬 90° 弯曲颈动脉弓段', p: { geometry: 'curved' as VesselGeometry, diameter_mm: 6.5, severity_pct: 25, flow_ml_min: 380, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
               ].map((item) => (
                 <button key={item.label} type="button" className="chip-preset" onClick={() => setParams(item.p)}>
                   {item.label}
@@ -268,6 +274,11 @@ export const App: React.FC = () => {
 
         <section className="panel-section">
           <div className="section-title"><Eye size={14} /> {t.sectionVisual}</div>
+          <div className="viewmode-switch">
+            <button type="button" className={viewMode === 'split' ? 'active' : ''} onClick={() => setViewMode('split')}>{t.viewSplit}</button>
+            <button type="button" className={viewMode === 'simvascular' ? 'active' : ''} onClick={() => setViewMode('simvascular')}>{t.viewSv}</button>
+            <button type="button" className={viewMode === 'crimson' ? 'active' : ''} onClick={() => setViewMode('crimson')}>{t.viewCr}</button>
+          </div>
           <label className="select-row">
             <span>{t.fieldLabel}</span>
             <select value={field} onChange={(e) => setField(e.target.value as FieldId)}>
@@ -294,7 +305,7 @@ export const App: React.FC = () => {
           </div>
         </section>
 
-        <div className="sidebar-footer"><HeartPulse size={13} /><span>Modal 8-Core SimVascular svMultiPhysics + Cloudflare KV</span></div>
+        <div className="sidebar-footer"><HeartPulse size={13} /><span>Modal 12-Core SimVascular + CRIMSON · Cloudflare KV</span></div>
       </aside>
 
       <main className="workspace">
@@ -305,32 +316,32 @@ export const App: React.FC = () => {
           <div className="kpi-grid">
             <div className="kpi-card">
               <div className="kpi-label"><Gauge size={14} /> {t.kpiDp}</div>
-              <div className={`kpi-value ${k && k.ffr_index < 0.8 ? 'coral' : 'gold'}`}>
-                {k ? `ΔP=${k.pressure_drop_mmhg} mmHg · FFR=${k.ffr_index}` : '--'}
+              <div className="kpi-value gold">
+                {sv ? `SV ${sv.pressure_drop_mmhg} vs CR ${cr?.pressure_drop_mmhg ?? '--'} mmHg` : '--'}
               </div>
             </div>
             <div className="kpi-card">
-              <div className="kpi-label"><Activity size={14} /> {t.kpiVel}</div>
+              <div className="kpi-label"><Activity size={14} /> {t.kpiFfr}</div>
               <div className="kpi-value coral">
-                {k ? `${k.peak_velocity_ms} m/s · Re=${k.reynolds.toLocaleString()}` : '--'}
+                {sv ? `FFR ${sv.ffr_index}/${cr?.ffr_index ?? '--'} · ${sv.peak_velocity_ms}/${cr?.peak_velocity_ms ?? '--'}m/s` : '--'}
               </div>
             </div>
             <div className="kpi-card">
               <div className="kpi-label"><HeartPulse size={14} /> {t.kpiWss}</div>
               <div className="kpi-value cyan">
-                {k ? `${k.max_wss_pa} Pa (avg ${k.mean_wss_pa} Pa)` : '--'}
+                {sv ? `SV ${sv.max_wss_pa} vs CR ${cr?.max_wss_pa ?? '--'} Pa` : '--'}
               </div>
             </div>
             <div className="kpi-card">
-              <div className="kpi-label"><Droplets size={14} /> {t.kpiRheo}</div>
-              <div className="kpi-value sage">
-                {k ? `μ=${k.mean_viscosity_mpas} mPa·s · ${k.proximal_bp_mmhg}→${k.distal_bp_mmhg}mmHg` : '--'}
+              <div className="kpi-label"><GitCompare size={14} /> {t.kpiMeanWss}</div>
+              <div className="kpi-value violet">
+                {sv ? `${sv.mean_wss_pa} vs ${cr?.mean_wss_pa ?? '--'} Pa (ΔP ${cmp ? `${cmp.dp_rel_pct >= 0 ? '+' : ''}${cmp.dp_rel_pct}%` : '--'})` : '--'}
               </div>
             </div>
             <div className="kpi-card">
               <div className="kpi-label">{result?.cached ? <Database size={14} /> : <Timer size={14} />} {t.kpiMesh}</div>
               <div className={`kpi-value ${result?.cached ? 'sage' : 'gold'}`}>
-                {k && tm ? `${(k.n_elements / 1000).toFixed(1)}k Tets · ${tm.total}s` : '--'}
+                {sv && tm ? `${(sv.n_elements / 1000).toFixed(1)}k · SV ${tm.simvascular_fem}s + CR ${tm.crimson_fem ?? '--'}s` : '--'}
               </div>
             </div>
           </div>
@@ -340,7 +351,7 @@ export const App: React.FC = () => {
 
         <div className="viewer-wrapper">
           <Vessel3DViewer
-            lang={lang} result={result} field={field} palette={palette}
+            lang={lang} result={result} viewMode={viewMode} field={field} palette={palette}
             showWall={showWall} wallOpacity={wallOpacity} cutaway={cutaway}
             onToggleCutaway={() => setCutaway((v) => !v)}
             showLong={showLong} showCross={showCross}
@@ -366,7 +377,7 @@ export const App: React.FC = () => {
                   className={`case-chip ${c.case_key === result?.case_key ? 'active' : ''}`}
                   onClick={() => { setParams(c.params); setResult(makeCachedResp(c)); }}
                 >
-                  {c.params.geometry === 'aneurysm' ? 'Aneurysm' : c.params.geometry === 'curved' ? '90°Arch' : 'Stenosis'} · D{c.params.diameter_mm}mm ({c.params.severity_pct}%) · {c.params.flow_ml_min}mL/m · ΔP={c.kpis.pressure_drop_mmhg}mmHg · WSSmax={c.kpis.max_wss_pa}Pa
+                  {c.params.geometry === 'aneurysm' ? 'Aneurysm' : c.params.geometry === 'curved' ? '90°Arch' : 'Stenosis'} · D{c.params.diameter_mm}mm ({c.params.severity_pct}% · {c.params.rheology === 'newtonian' ? 'Newt' : 'CY'}) · SV ΔP={c.kpis.pressure_drop_mmhg} vs CR {c.crimson_kpis?.pressure_drop_mmhg ?? '--'}mmHg
                 </button>
               ))}
             </div>

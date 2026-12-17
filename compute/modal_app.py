@@ -1,6 +1,8 @@
 """
-Modal Serverless 12-Core MPI SimVascular (`svMultiPhysics`) Engine for 3D Human Blood Flow Simulation.
-Solves 34,320 boundary-layer-clustered 3D tetrahedral finite elements with Carreau-Yasuda non-Newtonian blood rheology.
+Modal Serverless 12-Core MPI Dual Cardiovascular Solver Engine:
+  - SimVascular (`svMultiPhysics 1.0`, `simvascular/solver:latest`)
+  - CRIMSON (`CRIMSONFlowsolver` + `postsolver -wss`, compiled from `carthurs/CRIMSONFlowsolver`)
+Solves identical 34,320-tet 3D arterial meshes head-to-head for direct clinical benchmark comparison.
 """
 
 import os
@@ -10,11 +12,25 @@ import modal
 
 app = modal.App("simvascular-blood-3d")
 
+HERE = Path(__file__).parent
+
 image = (
     modal.Image.from_registry("simvascular/solver:latest")
-    .pip_install("vtk")
-    .pip_install("fastapi", "uvicorn")
-    .add_local_file(str(Path(__file__).with_name("simvascular_solver.py")), "/app/simvascular_solver.py")
+    .apt_install(
+        "git",
+        "build-essential",
+        "gfortran",
+        "libboost-dev",
+        "libboost-filesystem-dev",
+        "libboost-thread-dev",
+        "libboost-system-dev",
+        "zlib1g-dev",
+    )
+    .add_local_file(str(HERE / "build_crimson.sh"), "/tmp/build_crimson.sh", copy=True)
+    .run_commands("bash /tmp/build_crimson.sh")
+    .pip_install("vtk", "fastapi", "uvicorn")
+    .run_commands("ln -sf /usr/lib/x86_64-linux-gnu/libstdc++.so.6 /conda/lib/libstdc++.so.6")
+    .add_local_file(str(HERE / "simvascular_solver.py"), "/app/simvascular_solver.py")
 )
 
 
@@ -23,7 +39,7 @@ image = (
     cpu=12.0,
     memory=8192,
     timeout=360,
-    scaledown_window=45,
+    scaledown_window=60,
     secrets=[modal.Secret.from_name("pipe-calc3d-secrets")],
 )
 @modal.asgi_app()
@@ -34,15 +50,17 @@ def fastapi_app():
     from fastapi import Body, FastAPI, Header, HTTPException
     from simvascular_solver import BloodSimParams, run_blood_sim_3d
 
-    web_app = FastAPI(title="3D Human Blood Flow Hemodynamics — SimVascular svMultiPhysics MPI")
+    web_app = FastAPI(title="3D Human Blood Flow Benchmark — SimVascular vs CRIMSON (12-Core MPI)")
 
     @web_app.get("/health")
     def health():
         return {
             "status": "ok",
-            "engine": "simvascular-svmultiphysics-12core-mpi",
+            "engines": [
+                "simvascular-svmultiphysics-1.0-12core-mpi",
+                "crimson-flowsolver-memls-12core-mpi",
+            ],
             "elements": "34.3k-tet-boundary-layer",
-            "rheology": ["carreau_yasuda", "newtonian"],
         }
 
     @web_app.post("/simulate")
