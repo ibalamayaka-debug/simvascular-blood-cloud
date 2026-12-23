@@ -65,7 +65,7 @@ class BloodSimParams:
 
     def normalized(self) -> "BloodSimParams":
         g_raw = str(self.geometry).lower().strip()
-        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous", "carotid_sinus_bulb", "triple_tandem_serial", "subclavian_steal_arch", "bilobed_hourglass_aneurysm", "carotid_web_shelf", "fmd_string_of_beads", "popliteal_entrapment_bend", "graft_anastomosis_hood"):
+        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous", "carotid_sinus_bulb", "triple_tandem_serial", "subclavian_steal_arch", "bilobed_hourglass_aneurysm", "carotid_web_shelf", "fmd_string_of_beads", "popliteal_entrapment_bend", "graft_anastomosis_hood", "renal_ostial_plaque", "av_fistula_swing_segment"):
             geom = g_raw
         else:
             geom = "stenosis"
@@ -456,6 +456,56 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
             bh = 0.5 * (1.0 + math.cos(math.pi * (s - s_h) / w_h)) if abs(s - s_h) <= w_h else 0.0
             bt = 0.5 * (1.0 + math.cos(math.pi * (s - s_t) / w_t)) if abs(s - s_t) <= w_t else 0.0
             radii[i] = max(0.28 * R0, R0 * (1.0 + 0.36 * bh - 0.82 * sev * bt))
+    elif p.geometry == "renal_ostial_plaque":
+        # Atherosclerotic Renal Artery Ostial Stenosis: downward takeoff arch + sharp proximal ostial plaque + mild post-stenotic flare!
+        L_tot = 8.5 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.zeros((n_s, 3), dtype=np.float64)
+        normals = np.zeros((n_s, 3), dtype=np.float64)
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_os, w_os = 0.28 * L_tot, 0.85 * D0
+        s_fl, w_fl = 0.54 * L_tot, 1.30 * D0
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            cy = 0.78 * D0 * (math.sin(math.pi * u) ** 2) * (1.0 - 0.55 * u)
+            du = 1e-4
+            up, um = min(1.0, u + du), max(0.0, u - du)
+            cyp = 0.78 * D0 * (math.sin(math.pi * up) ** 2) * (1.0 - 0.55 * up)
+            cym = 0.78 * D0 * (math.sin(math.pi * um) ** 2) * (1.0 - 0.55 * um)
+            dydx = (cyp - cym) / max((up - um) * L_tot, 1e-9)
+            tn = math.hypot(1.0, dydx)
+            centers[i] = [s, cy, 0.0]
+            tangents[i] = [1.0 / tn, dydx / tn, 0.0]
+            normals[i] = [-dydx / tn, 1.0 / tn, 0.0]
+            bos = 0.5 * (1.0 + math.cos(math.pi * (s - s_os) / w_os)) if abs(s - s_os) <= w_os else 0.0
+            bfl = 0.5 * (1.0 + math.cos(math.pi * (s - s_fl) / w_fl)) if abs(s - s_fl) <= w_fl else 0.0
+            radii[i] = max(0.28 * R0, R0 * (1.0 - 0.86 * sev * bos + 0.20 * sev * bfl))
+    elif p.geometry == "av_fistula_swing_segment":
+        # Hemodialysis AV Fistula Juxta-Anastomotic Swing-Segment: sharp curved venous arch + outflow dilation & swing stenosis!
+        L_tot = 9.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.zeros((n_s, 3), dtype=np.float64)
+        normals = np.zeros((n_s, 3), dtype=np.float64)
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_sw, w_sw = 0.42 * L_tot, 0.95 * D0
+        s_dil, w_dil = 0.72 * L_tot, 1.45 * D0
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            cy = 1.25 * D0 * (math.sin(math.pi * u) ** 2) * (1.0 - 0.25 * u)
+            du = 1e-4
+            up, um = min(1.0, u + du), max(0.0, u - du)
+            cyp = 1.25 * D0 * (math.sin(math.pi * up) ** 2) * (1.0 - 0.25 * up)
+            cym = 1.25 * D0 * (math.sin(math.pi * um) ** 2) * (1.0 - 0.25 * um)
+            dydx = (cyp - cym) / max((up - um) * L_tot, 1e-9)
+            tn = math.hypot(1.0, dydx)
+            centers[i] = [s, cy, 0.0]
+            tangents[i] = [1.0 / tn, dydx / tn, 0.0]
+            normals[i] = [-dydx / tn, 1.0 / tn, 0.0]
+            bsw = 0.5 * (1.0 + math.cos(math.pi * (s - s_sw) / w_sw)) if abs(s - s_sw) <= w_sw else 0.0
+            bdil = 0.5 * (1.0 + math.cos(math.pi * (s - s_dil) / w_dil)) if abs(s - s_dil) <= w_dil else 0.0
+            radii[i] = max(0.28 * R0, R0 * (1.0 - 0.80 * sev * bsw + 0.36 * bdil))
     elif p.geometry == "aneurysm":
         L_tot = 8.0 * D0
         s_vals = np.linspace(0.0, L_tot, n_s)

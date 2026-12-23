@@ -189,6 +189,8 @@ export const App: React.FC = () => {
             <span className="sub-label">{t.presetsTitle}</span>
             <div className="preset-grid">
               {[
+                { label: '🫘 肾动脉开口粥样硬化狭窄 (5.5mm · 65%)', p: { geometry: 'renal_ostial_plaque' as VesselGeometry, diameter_mm: 5.5, severity_pct: 65, flow_ml_min: 480, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 95 } },
+                { label: '⚡ 血透动静脉内瘘 AVF 摆动段 (6.5mm · 55%)', p: { geometry: 'av_fistula_swing_segment' as VesselGeometry, diameter_mm: 6.5, severity_pct: 55, flow_ml_min: 920, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 70 } },
                 { label: '🦵 腘动脉屈膝陷迫急弯 PAES (6.0mm · 60%)', p: { geometry: 'popliteal_entrapment_bend' as VesselGeometry, diameter_mm: 6.0, severity_pct: 60, flow_ml_min: 420, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '🪡 搭桥血管端侧吻合口兜帽 (6.0mm · 55%)', p: { geometry: 'graft_anastomosis_hood' as VesselGeometry, diameter_mm: 6.0, severity_pct: 55, flow_ml_min: 390, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 82 } },
                 { label: '🕸️ 颈动脉蹼薄隔膜滞留袋 (6.5mm · 55%)', p: { geometry: 'carotid_web_shelf' as VesselGeometry, diameter_mm: 6.5, severity_pct: 55, flow_ml_min: 360, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
@@ -248,6 +250,8 @@ export const App: React.FC = () => {
               <option value="fmd_string_of_beads">{t.geomFmdBeads}</option>
               <option value="popliteal_entrapment_bend">{t.geomPopliteal}</option>
               <option value="graft_anastomosis_hood">{t.geomBypassHood}</option>
+              <option value="renal_ostial_plaque">{t.geomRenalOstial}</option>
+              <option value="av_fistula_swing_segment">{t.geomAvfSwing}</option>
             </select>
           </label>
 
