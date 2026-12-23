@@ -128,15 +128,30 @@ export default {
 
     if (path === '/api/cases' && request.method === 'GET') {
       const raw = await env.SV_BLOOD_KV.get('index:cases');
-      return jsonResp({ cases: raw ? JSON.parse(raw) : [] }, 200, env);
+      const kvList: Array<{ case_key: string }> = raw ? JSON.parse(raw) : [];
+      let staticList: Array<{ case_key: string }> = [];
+      if (env.ASSETS) {
+        try {
+          const sr = await env.ASSETS.fetch(new Request(new URL('/precomputed/index.json', request.url)));
+          if (sr.ok) staticList = (await sr.json()) as Array<{ case_key: string }>;
+        } catch {}
+      }
+      const seen = new Set(staticList.map((x) => x.case_key));
+      return jsonResp({ cases: [...staticList, ...kvList.filter((x) => !seen.has(x.case_key))] }, 200, env);
     }
 
     const resMatch = path.match(/^\/api\/results\/([a-f0-9]{16})\/([a-z0-9_.-]+)$/);
     if (resMatch && (request.method === 'GET' || request.method === 'HEAD')) {
       const [, caseKey, fname] = resMatch;
       if (!VALID_FILES.has(fname)) return jsonResp({ error: 'Invalid file' }, 400, env);
-      const val = await env.SV_BLOOD_KV.get(`case:${caseKey}:${fname}`);
-      if (!val) return jsonResp({ error: 'Not found in KV' }, 404, env);
+      let val = await env.SV_BLOOD_KV.get(`case:${caseKey}:${fname}`);
+      if (!val && env.ASSETS) {
+        try {
+          const ar = await env.ASSETS.fetch(new Request(new URL(`/precomputed/${caseKey}/${fname}`, request.url)));
+          if (ar.ok) val = await ar.text();
+        } catch {}
+      }
+      if (!val) return jsonResp({ error: 'Not found in KV or Edge Assets' }, 404, env);
       const ct = fname.endsWith('.json') ? 'application/json; charset=utf-8' : 'application/xml; charset=utf-8';
       return new Response(request.method === 'HEAD' ? null : val, {
         status: 200,
@@ -156,7 +171,13 @@ export default {
       const caseKey = await caseKeyOf(params);
 
       if (!body.force) {
-        const cachedRaw = await env.SV_BLOOD_KV.get(`case:${caseKey}:metrics.json`);
+        let cachedRaw = await env.SV_BLOOD_KV.get(`case:${caseKey}:metrics.json`);
+        if (!cachedRaw && env.ASSETS) {
+          try {
+            const ar = await env.ASSETS.fetch(new Request(new URL(`/precomputed/${caseKey}/metrics.json`, request.url)));
+            if (ar.ok) cachedRaw = await ar.text();
+          } catch {}
+        }
         if (cachedRaw) {
           return jsonResp(
             {
@@ -201,25 +222,26 @@ export default {
         files_content: Record<string, string>;
       };
 
-      const writes: Promise<void>[] = [
-        env.SV_BLOOD_KV.put(`case:${caseKey}:metrics.json`, JSON.stringify(payload.metrics)),
-      ];
-      for (const [fname, content] of Object.entries(payload.files_content || {})) {
-        if (VALID_FILES.has(fname) && content) {
-          writes.push(env.SV_BLOOD_KV.put(`case:${caseKey}:${fname}`, content));
+      try {
+        const writes: Promise<void>[] = [
+          env.SV_BLOOD_KV.put(`case:${caseKey}:metrics.json`, JSON.stringify(payload.metrics)),
+        ];
+        for (const [fname, content] of Object.entries(payload.files_content || {})) {
+          if (VALID_FILES.has(fname) && content) {
+            writes.push(env.SV_BLOOD_KV.put(`case:${caseKey}:${fname}`, content));
+          }
         }
-      }
-      await Promise.all(writes);
+        await Promise.all(writes);
 
-      const idxRaw = await env.SV_BLOOD_KV.get('index:cases');
-      const idxList: Array<{ case_key: string; crimson_kpis?: unknown }> = idxRaw ? JSON.parse(idxRaw) : [];
-      // Keep dual-solver entries clean at the top
-      const updated = [
-        payload.metrics as { case_key: string; crimson_kpis?: unknown },
-        ...idxList.filter((x) => x.case_key !== caseKey && Boolean(x.crimson_kpis)),
-      ].slice(0, 48);
-      await env.SV_BLOOD_KV.put('index:cases', JSON.stringify(updated));
-      await env.RATE_LIMIT_KV.put(rlKey, String(used + 1), { expirationTtl: 3900 });
+        const idxRaw = await env.SV_BLOOD_KV.get('index:cases');
+        const idxList: Array<{ case_key: string; crimson_kpis?: unknown }> = idxRaw ? JSON.parse(idxRaw) : [];
+        const updated = [
+          payload.metrics as { case_key: string; crimson_kpis?: unknown },
+          ...idxList.filter((x) => x.case_key !== caseKey && Boolean(x.crimson_kpis)),
+        ].slice(0, 48);
+        await env.SV_BLOOD_KV.put('index:cases', JSON.stringify(updated));
+        await env.RATE_LIMIT_KV.put(rlKey, String(used + 1), { expirationTtl: 3900 });
+      } catch {}
 
       return jsonResp(
         {
