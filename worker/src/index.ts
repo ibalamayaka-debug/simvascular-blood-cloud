@@ -9,7 +9,7 @@ export interface Env {
 }
 
 interface BloodSimParams {
-  geometry: 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation' | 's_bend' | 'eccentric_sac';
+  geometry: 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation' | 's_bend' | 'eccentric_sac' | 'fusiform_dissection' | 'coronary_bridge';
   diameter_mm: number;
   severity_pct: number;
   flow_ml_min: number;
@@ -59,9 +59,13 @@ function normalize(raw: Partial<BloodSimParams>): BloodSimParams {
               ? 's_bend'
               : gRaw === 'eccentric_sac'
                 ? 'eccentric_sac'
-                : 'stenosis';
+                : gRaw === 'fusiform_dissection'
+                  ? 'fusiform_dissection'
+                  : gRaw === 'coronary_bridge'
+                    ? 'coronary_bridge'
+                    : 'stenosis';
   const diameter_mm = Number(Math.min(Math.max(Number(raw.diameter_mm ?? 6.5), 2.5), 25.0).toFixed(1));
-  const maxSev = geometry === 'aneurysm' || geometry === 'eccentric_sac' ? 90 : 75;
+  const maxSev = geometry === 'aneurysm' || geometry === 'eccentric_sac' || geometry === 'fusiform_dissection' ? 90 : 75;
   const severity_pct = Number(Math.min(Math.max(Number(raw.severity_pct ?? 55), 0), maxSev).toFixed(0));
   const flow_ml_min = Number(Math.min(Math.max(Number(raw.flow_ml_min ?? 400), 20), 6000).toFixed(0));
   const rRaw = String(raw.rheology ?? 'carreau_yasuda').toLowerCase().trim();

@@ -65,12 +65,12 @@ class BloodSimParams:
 
     def normalized(self) -> "BloodSimParams":
         g_raw = str(self.geometry).lower().strip()
-        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac"):
+        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge"):
             geom = g_raw
         else:
             geom = "stenosis"
         d = round(min(max(float(self.diameter_mm), 2.5), 25.0), 1)
-        max_sev = 90.0 if geom in ("aneurysm", "eccentric_sac") else 75.0
+        max_sev = 90.0 if geom in ("aneurysm", "eccentric_sac", "fusiform_dissection") else 75.0
         sev = float(round(min(max(float(self.severity_pct), 0.0), max_sev)))
         q = float(round(min(max(float(self.flow_ml_min), 20.0), 6000.0)))
         r_raw = str(self.rheology).lower().strip()
@@ -232,6 +232,46 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
             bell = 0.5 * (1.0 + math.cos(math.pi * (s - s_c) / w_a)) if abs(s - s_c) <= w_a else 0.0
             centers[i] = [s, 0.58 * sev * R0 * bell, 0.0]
             radii[i] = R0 * (1.0 + 0.92 * sev * bell)
+    elif p.geometry == "fusiform_dissection":
+        # Type B Aortic Dissection: proximal true-lumen intimal flap squeeze -> eccentric dilated false-lumen bulb!
+        L_tot = 9.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.tile(np.array([1.0, 0.0, 0.0]), (n_s, 1))
+        normals = np.tile(np.array([0.0, 1.0, 0.0]), (n_s, 1))
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_flap = 0.28 * L_tot
+        s_bulb = 0.60 * L_tot
+        w_f = 1.05 * D0
+        w_b = 1.80 * D0
+        for i, s in enumerate(s_vals):
+            bf = 0.5 * (1.0 + math.cos(math.pi * (s - s_flap) / w_f)) if abs(s - s_flap) <= w_f else 0.0
+            bb = 0.5 * (1.0 + math.cos(math.pi * (s - s_bulb) / w_b)) if abs(s - s_bulb) <= w_b else 0.0
+            centers[i] = [s, -0.22 * sev * R0 * bf + 0.44 * sev * R0 * bb, 0.0]
+            radii[i] = R0 * (1.0 - 0.52 * sev * bf + 0.78 * sev * bb)
+    elif p.geometry == "coronary_bridge":
+        # Myocardial Bridging: long tunneled systolic compression (L_bridge ~ 3.5D) on curved epicardial LAD!
+        L_tot = 9.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.zeros((n_s, 3), dtype=np.float64)
+        normals = np.zeros((n_s, 3), dtype=np.float64)
+        radii = np.full(n_s, R0, dtype=np.float64)
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            # Epicardial arch curvature + tunneled flat-top myocardial compression from u=0.28..0.72
+            y = 1.15 * D0 * math.sin(math.pi * u)
+            centers[i] = [s, y, 0.0]
+            if 0.22 <= u <= 0.78:
+                t_u = (u - 0.50) / 0.28
+                # Super-Gaussian plateau tunnel compression
+                plat = math.exp(-3.2 * (t_u ** 4))
+                radii[i] = R0 * (1.0 - sev * plat)
+        for i in range(n_s):
+            t_vec = centers[min(i + 1, n_s - 1)] - centers[max(i - 1, 0)]
+            t_vec /= max(float(np.linalg.norm(t_vec)), 1e-12)
+            tangents[i] = t_vec
+            normals[i] = np.array([-t_vec[1], t_vec[0], 0.0], dtype=np.float64)
     elif p.geometry == "aneurysm":
         L_tot = 8.0 * D0
         s_vals = np.linspace(0.0, L_tot, n_s)
