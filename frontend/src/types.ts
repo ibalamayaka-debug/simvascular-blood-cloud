@@ -1,4 +1,4 @@
-export type VesselGeometry = 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation' | 's_bend' | 'eccentric_sac' | 'fusiform_dissection' | 'coronary_bridge';
+export type VesselGeometry = 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation' | 's_bend' | 'eccentric_sac' | 'fusiform_dissection' | 'coronary_bridge' | 'post_stenotic_sac' | 'wavy_tortuous';
 export type RheologyId = 'carreau_yasuda' | 'newtonian';
 export type FieldId = 'WSS_pa' | 'U_mag' | 'p_mmhg' | 'mu_mpas';
 export type PaletteId = 'arterial' | 'rainbow';

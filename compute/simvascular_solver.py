@@ -65,7 +65,7 @@ class BloodSimParams:
 
     def normalized(self) -> "BloodSimParams":
         g_raw = str(self.geometry).lower().strip()
-        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge"):
+        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous"):
             geom = g_raw
         else:
             geom = "stenosis"
@@ -267,6 +267,42 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
                 # Super-Gaussian plateau tunnel compression
                 plat = math.exp(-3.2 * (t_u ** 4))
                 radii[i] = R0 * (1.0 - sev * plat)
+        for i in range(n_s):
+            t_vec = centers[min(i + 1, n_s - 1)] - centers[max(i - 1, 0)]
+            t_vec /= max(float(np.linalg.norm(t_vec)), 1e-12)
+            tangents[i] = t_vec
+            normals[i] = np.array([-t_vec[1], t_vec[0], 0.0], dtype=np.float64)
+    elif p.geometry == "post_stenotic_sac":
+        # Severe focal plaque stenosis (0.34*L) immediately transitioning into eccentric post-stenotic aneurysm sac (0.62*L)
+        L_tot = 9.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.tile(np.array([1.0, 0.0, 0.0]), (n_s, 1))
+        normals = np.tile(np.array([0.0, 1.0, 0.0]), (n_s, 1))
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_st, s_an = 0.34 * L_tot, 0.62 * L_tot
+        w_st, w_an = 1.05 * D0, 1.65 * D0
+        for i, s in enumerate(s_vals):
+            bst = 0.5 * (1.0 + math.cos(math.pi * (s - s_st) / w_st)) if abs(s - s_st) <= w_st else 0.0
+            ban = 0.5 * (1.0 + math.cos(math.pi * (s - s_an) / w_an)) if abs(s - s_an) <= w_an else 0.0
+            centers[i] = [s, 0.16 * sev * R0 * bst - 0.38 * sev * R0 * ban, 0.0]
+            radii[i] = R0 * (1.0 - 0.88 * sev * bst + 0.85 * sev * ban)
+    elif p.geometry == "wavy_tortuous":
+        # Multi-bend wavy tortuous splenic/internal carotid artery -> triple reversing Dean vortices!
+        L_tot = 10.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.zeros((n_s, 3), dtype=np.float64)
+        normals = np.zeros((n_s, 3), dtype=np.float64)
+        radii = np.full(n_s, R0, dtype=np.float64)
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            env = math.sin(math.pi * u) ** 2
+            y = 1.05 * D0 * math.sin(3.0 * math.pi * u) * env
+            centers[i] = [s, y, 0.0]
+            if sev > 0.0 and abs(s - 0.50 * L_tot) <= 1.15 * D0:
+                bell = 0.5 * (1.0 + math.cos(math.pi * (s - 0.50 * L_tot) / (1.15 * D0)))
+                radii[i] = R0 * (1.0 - 0.85 * sev * bell)
         for i in range(n_s):
             t_vec = centers[min(i + 1, n_s - 1)] - centers[max(i - 1, 0)]
             t_vec /= max(float(np.linalg.norm(t_vec)), 1e-12)

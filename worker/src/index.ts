@@ -9,7 +9,7 @@ export interface Env {
 }
 
 interface BloodSimParams {
-  geometry: 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation' | 's_bend' | 'eccentric_sac' | 'fusiform_dissection' | 'coronary_bridge';
+  geometry: 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation' | 's_bend' | 'eccentric_sac' | 'fusiform_dissection' | 'coronary_bridge' | 'post_stenotic_sac' | 'wavy_tortuous';
   diameter_mm: number;
   severity_pct: number;
   flow_ml_min: number;
@@ -63,7 +63,11 @@ function normalize(raw: Partial<BloodSimParams>): BloodSimParams {
                   ? 'fusiform_dissection'
                   : gRaw === 'coronary_bridge'
                     ? 'coronary_bridge'
-                    : 'stenosis';
+                    : gRaw === 'post_stenotic_sac'
+                      ? 'post_stenotic_sac'
+                      : gRaw === 'wavy_tortuous'
+                        ? 'wavy_tortuous'
+                        : 'stenosis';
   const diameter_mm = Number(Math.min(Math.max(Number(raw.diameter_mm ?? 6.5), 2.5), 25.0).toFixed(1));
   const maxSev = geometry === 'aneurysm' || geometry === 'eccentric_sac' || geometry === 'fusiform_dissection' ? 90 : 75;
   const severity_pct = Number(Math.min(Math.max(Number(raw.severity_pct ?? 55), 0), maxSev).toFixed(0));

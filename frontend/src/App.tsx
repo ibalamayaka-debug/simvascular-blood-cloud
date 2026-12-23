@@ -189,6 +189,8 @@ export const App: React.FC = () => {
             <span className="sub-label">{t.presetsTitle}</span>
             <div className="preset-grid">
               {[
+                { label: '💥 斑块狭窄 + 狭窄后动脉瘤囊 (6.0mm · 60%)', p: { geometry: 'post_stenotic_sac' as VesselGeometry, diameter_mm: 6.0, severity_pct: 60, flow_ml_min: 380, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '〰️ 三弯波浪迂曲动脉 (5.0mm · 45%)', p: { geometry: 'wavy_tortuous' as VesselGeometry, diameter_mm: 5.0, severity_pct: 45, flow_ml_min: 320, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '⚡ B 型主动脉夹层内膜片 + 假腔膨出 (18mm · 75%)', p: { geometry: 'fusiform_dissection' as VesselGeometry, diameter_mm: 18.0, severity_pct: 75, flow_ml_min: 3200, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '🌉 冠脉 LAD 心肌桥长段压迫 FFR (3.4mm · 55%)', p: { geometry: 'coronary_bridge' as VesselGeometry, diameter_mm: 3.4, severity_pct: 55, flow_ml_min: 135, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '🐍 颈内动脉虹吸部 S 型双弯 (5.2mm · 35%)', p: { geometry: 's_bend' as VesselGeometry, diameter_mm: 5.2, severity_pct: 35, flow_ml_min: 320, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
@@ -228,6 +230,8 @@ export const App: React.FC = () => {
               <option value="eccentric_sac">{t.geomEccSac}</option>
               <option value="fusiform_dissection">{t.geomDissect}</option>
               <option value="coronary_bridge">{t.geomBridge}</option>
+              <option value="post_stenotic_sac">{t.geomPostSac}</option>
+              <option value="wavy_tortuous">{t.geomWavy}</option>
             </select>
           </label>
 
