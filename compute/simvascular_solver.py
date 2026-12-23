@@ -65,7 +65,7 @@ class BloodSimParams:
 
     def normalized(self) -> "BloodSimParams":
         g_raw = str(self.geometry).lower().strip()
-        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous", "carotid_sinus_bulb", "triple_tandem_serial", "subclavian_steal_arch", "bilobed_hourglass_aneurysm", "carotid_web_shelf", "fmd_string_of_beads"):
+        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous", "carotid_sinus_bulb", "triple_tandem_serial", "subclavian_steal_arch", "bilobed_hourglass_aneurysm", "carotid_web_shelf", "fmd_string_of_beads", "popliteal_entrapment_bend", "graft_anastomosis_hood"):
             geom = g_raw
         else:
             geom = "stenosis"
@@ -412,6 +412,50 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
             wave = math.sin(8.0 * math.pi * (u - 0.14) / 0.72) if env > 0.0 else 0.0
             centers[i] = [s, 0.28 * D0 * (math.sin(math.pi * u) ** 2), 0.0]
             radii[i] = max(0.30 * R0, R0 * (1.0 + 0.46 * sev * env * wave))
+    elif p.geometry == "popliteal_entrapment_bend":
+        # Popliteal Artery Entrapment Syndrome (PAES): sharp knee-flexion arch + focal mid-bend muscular compression!
+        L_tot = 9.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.zeros((n_s, 3), dtype=np.float64)
+        normals = np.zeros((n_s, 3), dtype=np.float64)
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_mid, w_mid = 0.50 * L_tot, 1.05 * D0
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            cy = 1.25 * D0 * (math.sin(math.pi * u) ** 2)
+            dydx = 1.25 * D0 * (math.pi / L_tot) * math.sin(2.0 * math.pi * u)
+            tn = math.hypot(1.0, dydx)
+            centers[i] = [s, cy, 0.0]
+            tangents[i] = [1.0 / tn, dydx / tn, 0.0]
+            normals[i] = [-dydx / tn, 1.0 / tn, 0.0]
+            bm = 0.5 * (1.0 + math.cos(math.pi * (s - s_mid) / w_mid)) if abs(s - s_mid) <= w_mid else 0.0
+            radii[i] = max(0.28 * R0, R0 * (1.0 - 0.85 * sev * bm))
+    elif p.geometry == "graft_anastomosis_hood":
+        # Surgical End-to-Side Bypass Graft Anastomosis Hood: dilated proximal hood + distal toe intimal hyperplasia!
+        L_tot = 9.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.zeros((n_s, 3), dtype=np.float64)
+        normals = np.zeros((n_s, 3), dtype=np.float64)
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_h, w_h = 0.36 * L_tot, 1.35 * D0
+        s_t, w_t = 0.60 * L_tot, 1.00 * D0
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            cy = 0.95 * D0 * (math.sin(math.pi * u) ** 2) * (1.0 - 0.45 * u)
+            du = 1e-4
+            up, um = min(1.0, u + du), max(0.0, u - du)
+            cyp = 0.95 * D0 * (math.sin(math.pi * up) ** 2) * (1.0 - 0.45 * up)
+            cym = 0.95 * D0 * (math.sin(math.pi * um) ** 2) * (1.0 - 0.45 * um)
+            dydx = (cyp - cym) / max((up - um) * L_tot, 1e-9)
+            tn = math.hypot(1.0, dydx)
+            centers[i] = [s, cy, 0.0]
+            tangents[i] = [1.0 / tn, dydx / tn, 0.0]
+            normals[i] = [-dydx / tn, 1.0 / tn, 0.0]
+            bh = 0.5 * (1.0 + math.cos(math.pi * (s - s_h) / w_h)) if abs(s - s_h) <= w_h else 0.0
+            bt = 0.5 * (1.0 + math.cos(math.pi * (s - s_t) / w_t)) if abs(s - s_t) <= w_t else 0.0
+            radii[i] = max(0.28 * R0, R0 * (1.0 + 0.36 * bh - 0.82 * sev * bt))
     elif p.geometry == "aneurysm":
         L_tot = 8.0 * D0
         s_vals = np.linspace(0.0, L_tot, n_s)
