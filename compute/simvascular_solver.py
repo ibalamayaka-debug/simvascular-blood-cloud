@@ -65,7 +65,7 @@ class BloodSimParams:
 
     def normalized(self) -> "BloodSimParams":
         g_raw = str(self.geometry).lower().strip()
-        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous"):
+        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous", "carotid_sinus_bulb", "triple_tandem_serial"):
             geom = g_raw
         else:
             geom = "stenosis"
@@ -303,6 +303,44 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
             if sev > 0.0 and abs(s - 0.50 * L_tot) <= 1.15 * D0:
                 bell = 0.5 * (1.0 + math.cos(math.pi * (s - 0.50 * L_tot) / (1.15 * D0)))
                 radii[i] = R0 * (1.0 - 0.85 * sev * bell)
+        for i in range(n_s):
+            t_vec = centers[min(i + 1, n_s - 1)] - centers[max(i - 1, 0)]
+            t_vec /= max(float(np.linalg.norm(t_vec)), 1e-12)
+            tangents[i] = t_vec
+            normals[i] = np.array([-t_vec[1], t_vec[0], 0.0], dtype=np.float64)
+    elif p.geometry == "carotid_sinus_bulb":
+        # Carotid Sinus Bulb (+36% upstream sinus dilation) + Eccentric Lipid Plaque Stenosis!
+        L_tot = 8.5 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.tile(np.array([1.0, 0.0, 0.0]), (n_s, 1))
+        normals = np.tile(np.array([0.0, 1.0, 0.0]), (n_s, 1))
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_bulb, s_plq = 0.34 * L_tot, 0.54 * L_tot
+        w_bulb, w_plq = 1.45 * D0, 1.15 * D0
+        for i, s in enumerate(s_vals):
+            bb = 0.5 * (1.0 + math.cos(math.pi * (s - s_bulb) / w_bulb)) if abs(s - s_bulb) <= w_bulb else 0.0
+            bp = 0.5 * (1.0 + math.cos(math.pi * (s - s_plq) / w_plq)) if abs(s - s_plq) <= w_plq else 0.0
+            centers[i] = [s, 0.28 * R0 * bb - 0.24 * sev * R0 * bp, 0.0]
+            radii[i] = max(0.25 * R0, R0 * (1.0 + 0.36 * bb - 0.88 * sev * bp))
+    elif p.geometry == "triple_tandem_serial":
+        # Diffuse Triple-Lesion Serial Coronary Disease (3 sequential plaques on curved epicardial arch -> cascading FFR!)
+        L_tot = 10.5 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.zeros((n_s, 3), dtype=np.float64)
+        normals = np.zeros((n_s, 3), dtype=np.float64)
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s1, s2, s3 = 0.24 * L_tot, 0.50 * L_tot, 0.76 * L_tot
+        w_l = 0.95 * D0
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            y = 0.85 * D0 * math.sin(math.pi * u)
+            b1 = 0.5 * (1.0 + math.cos(math.pi * (s - s1) / w_l)) if abs(s - s1) <= w_l else 0.0
+            b2 = 0.5 * (1.0 + math.cos(math.pi * (s - s2) / w_l)) if abs(s - s2) <= w_l else 0.0
+            b3 = 0.5 * (1.0 + math.cos(math.pi * (s - s3) / w_l)) if abs(s - s3) <= w_l else 0.0
+            centers[i] = [s, y + 0.10 * sev * R0 * (b1 - b2 + b3), 0.0]
+            radii[i] = max(0.26 * R0, R0 * (1.0 - 0.85 * sev * max(b1, 0.95 * b2, 0.88 * b3)))
         for i in range(n_s):
             t_vec = centers[min(i + 1, n_s - 1)] - centers[max(i - 1, 0)]
             t_vec /= max(float(np.linalg.norm(t_vec)), 1e-12)
