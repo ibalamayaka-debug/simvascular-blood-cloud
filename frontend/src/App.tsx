@@ -189,6 +189,8 @@ export const App: React.FC = () => {
             <span className="sub-label">{t.presetsTitle}</span>
             <div className="preset-grid">
               {[
+                { label: '🐍 颈内动脉虹吸部 S 型双弯 (5.2mm · 35%)', p: { geometry: 's_bend' as VesselGeometry, diameter_mm: 5.2, severity_pct: 35, flow_ml_min: 320, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '🫧 偏心囊状动脉瘤 (6.0mm · 85% 偏心囊)', p: { geometry: 'eccentric_sac' as VesselGeometry, diameter_mm: 6.0, severity_pct: 85, flow_ml_min: 360, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '🌊 主动脉弓缩窄 CoA (16mm · 60% 峡部缩窄)', p: { geometry: 'coarctation' as VesselGeometry, diameter_mm: 16.0, severity_pct: 60, flow_ml_min: 3600, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 80 } },
                 { label: '🔗 冠脉串联双狭窄 FFR (3.6mm · 双 58% 斑块)', p: { geometry: 'tandem' as VesselGeometry, diameter_mm: 3.6, severity_pct: 58, flow_ml_min: 140, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '🧠 脑基底动脉大动脉瘤 (4.2mm · 85% 扩张)', p: { geometry: 'aneurysm' as VesselGeometry, diameter_mm: 4.2, severity_pct: 85, flow_ml_min: 180, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
@@ -220,6 +222,8 @@ export const App: React.FC = () => {
               <option value="curved">{t.geomCurved}</option>
               <option value="tandem">{t.geomTandem}</option>
               <option value="coarctation">{t.geomCoarct}</option>
+              <option value="s_bend">{t.geomSBend}</option>
+              <option value="eccentric_sac">{t.geomEccSac}</option>
             </select>
           </label>
 
@@ -383,7 +387,7 @@ export const App: React.FC = () => {
                   className={`case-chip ${c.case_key === result?.case_key ? 'active' : ''}`}
                   onClick={() => { setParams(c.params); setResult(makeCachedResp(c)); }}
                 >
-                  {c.params.geometry === 'aneurysm' ? 'Aneurysm' : c.params.geometry === 'curved' ? '90°Arch' : c.params.geometry === 'tandem' ? 'Tandem' : c.params.geometry === 'coarctation' ? 'CoA' : 'Stenosis'} · D{c.params.diameter_mm}mm ({c.params.severity_pct}% · {c.params.rheology === 'newtonian' ? 'Newt' : 'CY'}) · SV ΔP={c.kpis.pressure_drop_mmhg} vs CR {c.crimson_kpis?.pressure_drop_mmhg ?? '--'}mmHg
+                  {c.params.geometry === 'aneurysm' ? 'Aneurysm' : c.params.geometry === 'curved' ? '90°Arch' : c.params.geometry === 'tandem' ? 'Tandem' : c.params.geometry === 'coarctation' ? 'CoA' : c.params.geometry === 's_bend' ? 'S-Bend' : c.params.geometry === 'eccentric_sac' ? 'BerrySac' : 'Stenosis'} · D{c.params.diameter_mm}mm ({c.params.severity_pct}% · {c.params.rheology === 'newtonian' ? 'Newt' : 'CY'}) · SV ΔP={c.kpis.pressure_drop_mmhg} vs CR {c.crimson_kpis?.pressure_drop_mmhg ?? '--'}mmHg
                 </button>
               ))}
             </div>

@@ -65,12 +65,12 @@ class BloodSimParams:
 
     def normalized(self) -> "BloodSimParams":
         g_raw = str(self.geometry).lower().strip()
-        if g_raw in ("aneurysm", "curved", "tandem", "coarctation"):
+        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac"):
             geom = g_raw
         else:
             geom = "stenosis"
         d = round(min(max(float(self.diameter_mm), 2.5), 25.0), 1)
-        max_sev = 90.0 if geom == "aneurysm" else 75.0
+        max_sev = 90.0 if geom in ("aneurysm", "eccentric_sac") else 75.0
         sev = float(round(min(max(float(self.severity_pct), 0.0), max_sev)))
         q = float(round(min(max(float(self.flow_ml_min), 20.0), 6000.0)))
         r_raw = str(self.rheology).lower().strip()
@@ -193,6 +193,45 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
             b2 = 0.5 * (1.0 + math.cos(math.pi * (s - s2) / w2)) if abs(s - s2) <= w2 else 0.0
             centers[i] = [s, 0.14 * sev * R0 * (b1 - 0.85 * b2), 0.0]
             radii[i] = R0 * (1.0 - sev * max(b1, 0.92 * b2))
+    elif p.geometry == "s_bend":
+        # Carotid Siphon S-shaped double 60-deg reverse bend -> alternating Dean secondary vortices!
+        L_tot = 9.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.zeros((n_s, 3), dtype=np.float64)
+        normals = np.zeros((n_s, 3), dtype=np.float64)
+        radii = np.full(n_s, R0, dtype=np.float64)
+        amp = 1.35 * D0
+        s_c = 0.50 * L_tot
+        w_s = 1.20 * D0
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            # Smooth S-curve y(s) = amp * sin(2*pi*u) * sin(pi*u)^2
+            env = math.sin(math.pi * u) ** 2
+            y = amp * math.sin(2.0 * math.pi * u) * env
+            centers[i] = [s, y, 0.0]
+            if sev > 0.0 and abs(s - s_c) <= w_s:
+                bell = 0.5 * (1.0 + math.cos(math.pi * (s - s_c) / w_s))
+                radii[i] = R0 * (1.0 - sev * bell)
+        for i in range(n_s):
+            t_vec = centers[min(i + 1, n_s - 1)] - centers[max(i - 1, 0)]
+            t_vec /= max(float(np.linalg.norm(t_vec)), 1e-12)
+            tangents[i] = t_vec
+            normals[i] = np.array([-t_vec[1], t_vec[0], 0.0], dtype=np.float64)
+    elif p.geometry == "eccentric_sac":
+        # Eccentric lateral saccular berry aneurysm dome -> deep low-WSS aneurysm pocket
+        L_tot = 8.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.tile(np.array([1.0, 0.0, 0.0]), (n_s, 1))
+        normals = np.tile(np.array([0.0, 1.0, 0.0]), (n_s, 1))
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_c = 0.46 * L_tot
+        w_a = 1.35 * D0
+        for i, s in enumerate(s_vals):
+            bell = 0.5 * (1.0 + math.cos(math.pi * (s - s_c) / w_a)) if abs(s - s_c) <= w_a else 0.0
+            centers[i] = [s, 0.58 * sev * R0 * bell, 0.0]
+            radii[i] = R0 * (1.0 + 0.92 * sev * bell)
     elif p.geometry == "aneurysm":
         L_tot = 8.0 * D0
         s_vals = np.linspace(0.0, L_tot, n_s)
