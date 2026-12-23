@@ -65,7 +65,7 @@ class BloodSimParams:
 
     def normalized(self) -> "BloodSimParams":
         g_raw = str(self.geometry).lower().strip()
-        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous", "carotid_sinus_bulb", "triple_tandem_serial", "subclavian_steal_arch", "bilobed_hourglass_aneurysm"):
+        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous", "carotid_sinus_bulb", "triple_tandem_serial", "subclavian_steal_arch", "bilobed_hourglass_aneurysm", "carotid_web_shelf", "fmd_string_of_beads"):
             geom = g_raw
         else:
             geom = "stenosis"
@@ -383,6 +383,35 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
             b2 = 0.5 * (1.0 + math.cos(math.pi * (s - s2) / w_sac)) if abs(s - s2) <= w_sac else 0.0
             centers[i] = [s, 0.20 * sev * R0 * (b1 - 0.85 * b2), 0.0]
             radii[i] = R0 * (1.0 + 0.88 * sev * max(b1, 0.94 * b2))
+    elif p.geometry == "carotid_web_shelf":
+        # Carotid Artery Web: sharp thin posterior intimal shelf inside dilated carotid bulb -> distal stagnation pocket!
+        L_tot = 8.5 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.tile(np.array([1.0, 0.0, 0.0]), (n_s, 1))
+        normals = np.tile(np.array([0.0, 1.0, 0.0]), (n_s, 1))
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_bulb, s_web = 0.44 * L_tot, 0.36 * L_tot
+        w_bulb, w_web = 1.50 * D0, 0.55 * D0
+        for i, s in enumerate(s_vals):
+            bb = 0.5 * (1.0 + math.cos(math.pi * (s - s_bulb) / w_bulb)) if abs(s - s_bulb) <= w_bulb else 0.0
+            bw = 0.5 * (1.0 + math.cos(math.pi * (s - s_web) / w_web)) if abs(s - s_web) <= w_web else 0.0
+            centers[i] = [s, 0.22 * R0 * bb + 0.30 * sev * R0 * bw, 0.0]
+            radii[i] = max(0.28 * R0, R0 * (1.0 + 0.32 * bb - 0.88 * sev * bw))
+    elif p.geometry == "fmd_string_of_beads":
+        # Fibromuscular Dysplasia (FMD) String-of-Beads: 4 alternating stenotic rings & aneurysmal micro-beads!
+        L_tot = 10.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.tile(np.array([1.0, 0.0, 0.0]), (n_s, 1))
+        normals = np.tile(np.array([0.0, 1.0, 0.0]), (n_s, 1))
+        radii = np.full(n_s, R0, dtype=np.float64)
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            env = (math.sin(math.pi * (u - 0.14) / 0.72) ** 2) if (0.14 <= u <= 0.86) else 0.0
+            wave = math.sin(8.0 * math.pi * (u - 0.14) / 0.72) if env > 0.0 else 0.0
+            centers[i] = [s, 0.28 * D0 * (math.sin(math.pi * u) ** 2), 0.0]
+            radii[i] = max(0.30 * R0, R0 * (1.0 + 0.46 * sev * env * wave))
     elif p.geometry == "aneurysm":
         L_tot = 8.0 * D0
         s_vals = np.linspace(0.0, L_tot, n_s)
