@@ -56,7 +56,7 @@ CRIMSON_EFF_BLOOD_MU = 0.00385
 
 @dataclass(frozen=True)
 class BloodSimParams:
-    geometry: str = "stenosis"          # stenosis | aneurysm | curved
+    geometry: str = "stenosis"          # stenosis | aneurysm | curved | tandem | coarctation
     diameter_mm: float = 6.5            # Reference vessel diameter D [2.5 .. 25.0 mm]
     severity_pct: float = 55.0          # Stenosis % [0..75] or Aneurysm dilation % [0..90]
     flow_ml_min: float = 400.0          # Volumetric blood flow rate Q [20 .. 6000 mL/min]
@@ -65,7 +65,10 @@ class BloodSimParams:
 
     def normalized(self) -> "BloodSimParams":
         g_raw = str(self.geometry).lower().strip()
-        geom = "aneurysm" if g_raw == "aneurysm" else ("curved" if g_raw == "curved" else "stenosis")
+        if g_raw in ("aneurysm", "curved", "tandem", "coarctation"):
+            geom = g_raw
+        else:
+            geom = "stenosis"
         d = round(min(max(float(self.diameter_mm), 2.5), 25.0), 1)
         max_sev = 90.0 if geom == "aneurysm" else 75.0
         sev = float(round(min(max(float(self.severity_pct), 0.0), max_sev)))
@@ -135,11 +138,11 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
     R0 = 0.5 * D0
     sev = p.severity_pct / 100.0
 
-    if p.geometry == "curved":
+    if p.geometry in ("curved", "coarctation"):
         L1 = 2.0 * D0
         Rb = 2.5 * D0
         L_arc = 0.5 * math.pi * Rb
-        L2 = 2.1 * D0
+        L2 = 2.5 * D0 if p.geometry == "coarctation" else 2.1 * D0
         L_tot = L1 + L_arc + L2
         s_vals = np.linspace(0.0, L_tot, n_s)
         centers = np.zeros((n_s, 3), dtype=np.float64)
@@ -147,8 +150,10 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
         normals = np.zeros((n_s, 3), dtype=np.float64)
         radii = np.full(n_s, R0, dtype=np.float64)
 
-        s_c = L1 + 0.5 * L_arc
-        w_s = 1.15 * D0
+        s_c = (L1 + 0.85 * L_arc) if p.geometry == "coarctation" else (L1 + 0.5 * L_arc)
+        w_s = 0.90 * D0 if p.geometry == "coarctation" else 1.15 * D0
+        s_dil = L1 + L_arc + 1.05 * D0
+        w_dil = 1.25 * D0
         for i, s in enumerate(s_vals):
             if s <= L1:
                 centers[i] = [s, 0.0, 0.0]
@@ -165,9 +170,29 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
                 tangents[i] = [0.0, 1.0, 0.0]
                 normals[i] = [-1.0, 0.0, 0.0]
 
+            r_loc = R0
             if sev > 0.0 and abs(s - s_c) <= w_s:
                 bell = 0.5 * (1.0 + math.cos(math.pi * (s - s_c) / w_s))
-                radii[i] = R0 * (1.0 - sev * bell)
+                r_loc = R0 * (1.0 - sev * bell)
+            if p.geometry == "coarctation" and abs(s - s_dil) <= w_dil:
+                bell_d = 0.5 * (1.0 + math.cos(math.pi * (s - s_dil) / w_dil))
+                r_loc = max(r_loc, R0 * (1.0 + 0.28 * bell_d))
+            radii[i] = r_loc
+    elif p.geometry == "tandem":
+        # Tandem serial dual coronary stenosis -> inter-lesion jet impingement & nonlinear FFR crosstalk
+        L_tot = 9.0 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.tile(np.array([1.0, 0.0, 0.0]), (n_s, 1))
+        normals = np.tile(np.array([0.0, 1.0, 0.0]), (n_s, 1))
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s1, s2 = 0.30 * L_tot, 0.62 * L_tot
+        w1, w2 = 1.05 * D0, 1.05 * D0
+        for i, s in enumerate(s_vals):
+            b1 = 0.5 * (1.0 + math.cos(math.pi * (s - s1) / w1)) if abs(s - s1) <= w1 else 0.0
+            b2 = 0.5 * (1.0 + math.cos(math.pi * (s - s2) / w2)) if abs(s - s2) <= w2 else 0.0
+            centers[i] = [s, 0.14 * sev * R0 * (b1 - 0.85 * b2), 0.0]
+            radii[i] = R0 * (1.0 - sev * max(b1, 0.92 * b2))
     elif p.geometry == "aneurysm":
         L_tot = 8.0 * D0
         s_vals = np.linspace(0.0, L_tot, n_s)

@@ -189,6 +189,10 @@ export const App: React.FC = () => {
             <span className="sub-label">{t.presetsTitle}</span>
             <div className="preset-grid">
               {[
+                { label: '🌊 主动脉弓缩窄 CoA (16mm · 60% 峡部缩窄)', p: { geometry: 'coarctation' as VesselGeometry, diameter_mm: 16.0, severity_pct: 60, flow_ml_min: 3600, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 80 } },
+                { label: '🔗 冠脉串联双狭窄 FFR (3.6mm · 双 58% 斑块)', p: { geometry: 'tandem' as VesselGeometry, diameter_mm: 3.6, severity_pct: 58, flow_ml_min: 140, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '🧠 脑基底动脉大动脉瘤 (4.2mm · 85% 扩张)', p: { geometry: 'aneurysm' as VesselGeometry, diameter_mm: 4.2, severity_pct: 85, flow_ml_min: 180, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
+                { label: '🔥 肾动脉弯曲重度狭窄 (5.5mm · 68% 狭窄)', p: { geometry: 'curved' as VesselGeometry, diameter_mm: 5.5, severity_pct: 68, flow_ml_min: 450, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 95 } },
                 { label: '🫀 颈动脉 55% 狭窄 (非牛顿)', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 6.5, severity_pct: 55, flow_ml_min: 400, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '⚖️ 颈动脉 55% 狭窄 (同牛顿)', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 6.5, severity_pct: 55, flow_ml_min: 400, rheology: 'newtonian' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '💔 冠脉 LAD 65% 重度狭窄', p: { geometry: 'stenosis' as VesselGeometry, diameter_mm: 3.5, severity_pct: 65, flow_ml_min: 120, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
@@ -214,6 +218,8 @@ export const App: React.FC = () => {
               <option value="stenosis">{t.geomStenosis}</option>
               <option value="aneurysm">{t.geomAneurysm}</option>
               <option value="curved">{t.geomCurved}</option>
+              <option value="tandem">{t.geomTandem}</option>
+              <option value="coarctation">{t.geomCoarct}</option>
             </select>
           </label>
 
@@ -377,7 +383,7 @@ export const App: React.FC = () => {
                   className={`case-chip ${c.case_key === result?.case_key ? 'active' : ''}`}
                   onClick={() => { setParams(c.params); setResult(makeCachedResp(c)); }}
                 >
-                  {c.params.geometry === 'aneurysm' ? 'Aneurysm' : c.params.geometry === 'curved' ? '90°Arch' : 'Stenosis'} · D{c.params.diameter_mm}mm ({c.params.severity_pct}% · {c.params.rheology === 'newtonian' ? 'Newt' : 'CY'}) · SV ΔP={c.kpis.pressure_drop_mmhg} vs CR {c.crimson_kpis?.pressure_drop_mmhg ?? '--'}mmHg
+                  {c.params.geometry === 'aneurysm' ? 'Aneurysm' : c.params.geometry === 'curved' ? '90°Arch' : c.params.geometry === 'tandem' ? 'Tandem' : c.params.geometry === 'coarctation' ? 'CoA' : 'Stenosis'} · D{c.params.diameter_mm}mm ({c.params.severity_pct}% · {c.params.rheology === 'newtonian' ? 'Newt' : 'CY'}) · SV ΔP={c.kpis.pressure_drop_mmhg} vs CR {c.crimson_kpis?.pressure_drop_mmhg ?? '--'}mmHg
                 </button>
               ))}
             </div>

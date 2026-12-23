@@ -9,7 +9,7 @@ export interface Env {
 }
 
 interface BloodSimParams {
-  geometry: 'stenosis' | 'aneurysm' | 'curved';
+  geometry: 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation';
   diameter_mm: number;
   severity_pct: number;
   flow_ml_min: number;
@@ -47,7 +47,15 @@ function jsonResp(data: unknown, status: number, env: Env): Response {
 function normalize(raw: Partial<BloodSimParams>): BloodSimParams {
   const gRaw = String(raw.geometry ?? 'stenosis').toLowerCase().trim();
   const geometry: BloodSimParams['geometry'] =
-    gRaw === 'aneurysm' ? 'aneurysm' : gRaw === 'curved' ? 'curved' : 'stenosis';
+    gRaw === 'aneurysm'
+      ? 'aneurysm'
+      : gRaw === 'curved'
+        ? 'curved'
+        : gRaw === 'tandem'
+          ? 'tandem'
+          : gRaw === 'coarctation'
+            ? 'coarctation'
+            : 'stenosis';
   const diameter_mm = Number(Math.min(Math.max(Number(raw.diameter_mm ?? 6.5), 2.5), 25.0).toFixed(1));
   const maxSev = geometry === 'aneurysm' ? 90 : 75;
   const severity_pct = Number(Math.min(Math.max(Number(raw.severity_pct ?? 55), 0), maxSev).toFixed(0));

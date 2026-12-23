@@ -1,4 +1,4 @@
-export type VesselGeometry = 'stenosis' | 'aneurysm' | 'curved';
+export type VesselGeometry = 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation';
 export type RheologyId = 'carreau_yasuda' | 'newtonian';
 export type FieldId = 'WSS_pa' | 'U_mag' | 'p_mmhg' | 'mu_mpas';
 export type PaletteId = 'arterial' | 'rainbow';
