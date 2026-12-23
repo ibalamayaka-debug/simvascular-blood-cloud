@@ -189,6 +189,8 @@ export const App: React.FC = () => {
             <span className="sub-label">{t.presetsTitle}</span>
             <div className="preset-grid">
               {[
+                { label: '🏹 锁骨下动脉盗血大弓开口狭窄 (7.0mm · 60%)', p: { geometry: 'subclavian_steal_arch' as VesselGeometry, diameter_mm: 7.0, severity_pct: 60, flow_ml_min: 480, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 82 } },
+                { label: '⏳ 双叶哑铃型腹主动脉瘤 (18.0mm · 80%)', p: { geometry: 'bilobed_hourglass_aneurysm' as VesselGeometry, diameter_mm: 18.0, severity_pct: 80, flow_ml_min: 2200, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '🫀 颈动脉窦膨大 + 偏心脂质斑块 (6.5mm · 55%)', p: { geometry: 'carotid_sinus_bulb' as VesselGeometry, diameter_mm: 6.5, severity_pct: 55, flow_ml_min: 380, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '⛓️ 弥漫性三串联冠脉斑块 FFR (3.5mm · 52%)', p: { geometry: 'triple_tandem_serial' as VesselGeometry, diameter_mm: 3.5, severity_pct: 52, flow_ml_min: 140, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
                 { label: '💥 斑块狭窄 + 狭窄后动脉瘤囊 (6.0mm · 60%)', p: { geometry: 'post_stenotic_sac' as VesselGeometry, diameter_mm: 6.0, severity_pct: 60, flow_ml_min: 380, rheology: 'carreau_yasuda' as RheologyId, distal_bp_mmhg: 85 } },
@@ -236,6 +238,8 @@ export const App: React.FC = () => {
               <option value="wavy_tortuous">{t.geomWavy}</option>
               <option value="carotid_sinus_bulb">{t.geomCarotidBulb}</option>
               <option value="triple_tandem_serial">{t.geomTripleTandem}</option>
+              <option value="subclavian_steal_arch">{t.geomSubclavian}</option>
+              <option value="bilobed_hourglass_aneurysm">{t.geomBilobed}</option>
             </select>
           </label>
 

@@ -9,7 +9,7 @@ export interface Env {
 }
 
 interface BloodSimParams {
-  geometry: 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation' | 's_bend' | 'eccentric_sac' | 'fusiform_dissection' | 'coronary_bridge' | 'post_stenotic_sac' | 'wavy_tortuous' | 'carotid_sinus_bulb' | 'triple_tandem_serial';
+  geometry: 'stenosis' | 'aneurysm' | 'curved' | 'tandem' | 'coarctation' | 's_bend' | 'eccentric_sac' | 'fusiform_dissection' | 'coronary_bridge' | 'post_stenotic_sac' | 'wavy_tortuous' | 'carotid_sinus_bulb' | 'triple_tandem_serial' | 'subclavian_steal_arch' | 'bilobed_hourglass_aneurysm';
   diameter_mm: number;
   severity_pct: number;
   flow_ml_min: number;
@@ -71,9 +71,13 @@ function normalize(raw: Partial<BloodSimParams>): BloodSimParams {
                           ? 'carotid_sinus_bulb'
                           : gRaw === 'triple_tandem_serial'
                             ? 'triple_tandem_serial'
-                            : 'stenosis';
+                            : gRaw === 'subclavian_steal_arch'
+                              ? 'subclavian_steal_arch'
+                              : gRaw === 'bilobed_hourglass_aneurysm'
+                                ? 'bilobed_hourglass_aneurysm'
+                                : 'stenosis';
   const diameter_mm = Number(Math.min(Math.max(Number(raw.diameter_mm ?? 6.5), 2.5), 25.0).toFixed(1));
-  const maxSev = geometry === 'aneurysm' || geometry === 'eccentric_sac' || geometry === 'fusiform_dissection' ? 90 : 75;
+  const maxSev = geometry === 'aneurysm' || geometry === 'eccentric_sac' || geometry === 'fusiform_dissection' || geometry === 'bilobed_hourglass_aneurysm' ? 90 : 75;
   const severity_pct = Number(Math.min(Math.max(Number(raw.severity_pct ?? 55), 0), maxSev).toFixed(0));
   const flow_ml_min = Number(Math.min(Math.max(Number(raw.flow_ml_min ?? 400), 20), 6000).toFixed(0));
   const rRaw = String(raw.rheology ?? 'carreau_yasuda').toLowerCase().trim();

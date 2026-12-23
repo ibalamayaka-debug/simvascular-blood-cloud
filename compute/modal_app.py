@@ -56,7 +56,7 @@ def fastapi_app():
     def health():
         return {
             "status": "ok",
-            "rev": "v7-carotidbulb-tripletandem",
+            "rev": "v8-subclavian-bilobed",
             "engines": [
                 "simvascular-svmultiphysics-1.0-12core-mpi",
                 "crimson-flowsolver-memls-12core-mpi",

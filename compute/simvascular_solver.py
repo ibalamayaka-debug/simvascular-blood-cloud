@@ -65,12 +65,12 @@ class BloodSimParams:
 
     def normalized(self) -> "BloodSimParams":
         g_raw = str(self.geometry).lower().strip()
-        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous", "carotid_sinus_bulb", "triple_tandem_serial"):
+        if g_raw in ("aneurysm", "curved", "tandem", "coarctation", "s_bend", "eccentric_sac", "fusiform_dissection", "coronary_bridge", "post_stenotic_sac", "wavy_tortuous", "carotid_sinus_bulb", "triple_tandem_serial", "subclavian_steal_arch", "bilobed_hourglass_aneurysm"):
             geom = g_raw
         else:
             geom = "stenosis"
         d = round(min(max(float(self.diameter_mm), 2.5), 25.0), 1)
-        max_sev = 90.0 if geom in ("aneurysm", "eccentric_sac", "fusiform_dissection") else 75.0
+        max_sev = 90.0 if geom in ("aneurysm", "eccentric_sac", "fusiform_dissection", "bilobed_hourglass_aneurysm") else 75.0
         sev = float(round(min(max(float(self.severity_pct), 0.0), max_sev)))
         q = float(round(min(max(float(self.flow_ml_min), 20.0), 6000.0)))
         r_raw = str(self.rheology).lower().strip()
@@ -346,6 +346,43 @@ def _build_centerline_and_radius(p: BloodSimParams, n_s: int):
             t_vec /= max(float(np.linalg.norm(t_vec)), 1e-12)
             tangents[i] = t_vec
             normals[i] = np.array([-t_vec[1], t_vec[0], 0.0], dtype=np.float64)
+    elif p.geometry == "subclavian_steal_arch":
+        # Subclavian Steal Arch: sharp proximal ostial plaque on a steep 110-deg arch takeoff + post-stenotic flare!
+        L_tot = 9.5 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.zeros((n_s, 3), dtype=np.float64)
+        normals = np.zeros((n_s, 3), dtype=np.float64)
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s_ost, s_fl = 0.28 * L_tot, 0.56 * L_tot
+        w_ost, w_fl = 0.95 * D0, 1.45 * D0
+        for i, s in enumerate(s_vals):
+            u = s / L_tot
+            y = 1.65 * D0 * (math.sin(math.pi * u) ** 2)
+            b_o = 0.5 * (1.0 + math.cos(math.pi * (s - s_ost) / w_ost)) if abs(s - s_ost) <= w_ost else 0.0
+            b_f = 0.5 * (1.0 + math.cos(math.pi * (s - s_fl) / w_fl)) if abs(s - s_fl) <= w_fl else 0.0
+            centers[i] = [s, y, 0.0]
+            radii[i] = max(0.26 * R0, R0 * (1.0 - 0.88 * sev * b_o + 0.28 * sev * b_f))
+        for i in range(n_s):
+            t_vec = centers[min(i + 1, n_s - 1)] - centers[max(i - 1, 0)]
+            t_vec /= max(float(np.linalg.norm(t_vec)), 1e-12)
+            tangents[i] = t_vec
+            normals[i] = np.array([-t_vec[1], t_vec[0], 0.0], dtype=np.float64)
+    elif p.geometry == "bilobed_hourglass_aneurysm":
+        # Bilobed Twin-Sac Dumbbell Aneurysm: two sequential dilated sacs separated by a mid-waist constriction!
+        L_tot = 9.5 * D0
+        s_vals = np.linspace(0.0, L_tot, n_s)
+        centers = np.zeros((n_s, 3), dtype=np.float64)
+        tangents = np.tile(np.array([1.0, 0.0, 0.0]), (n_s, 1))
+        normals = np.tile(np.array([0.0, 1.0, 0.0]), (n_s, 1))
+        radii = np.full(n_s, R0, dtype=np.float64)
+        s1, s2 = 0.32 * L_tot, 0.68 * L_tot
+        w_sac = 1.45 * D0
+        for i, s in enumerate(s_vals):
+            b1 = 0.5 * (1.0 + math.cos(math.pi * (s - s1) / w_sac)) if abs(s - s1) <= w_sac else 0.0
+            b2 = 0.5 * (1.0 + math.cos(math.pi * (s - s2) / w_sac)) if abs(s - s2) <= w_sac else 0.0
+            centers[i] = [s, 0.20 * sev * R0 * (b1 - 0.85 * b2), 0.0]
+            radii[i] = R0 * (1.0 + 0.88 * sev * max(b1, 0.94 * b2))
     elif p.geometry == "aneurysm":
         L_tot = 8.0 * D0
         s_vals = np.linspace(0.0, L_tot, n_s)
